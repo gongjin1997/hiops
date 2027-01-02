@@ -75,7 +75,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
  LEFT JOIN deploy_stacks b ON b.environment_id=s.environment_id AND b.id=s.stack_id AND b.template_id=s.foundation_target->>'planId'
  LEFT JOIN exec_runs x ON x.environment_id=b.environment_id AND x.id=b.execution_run_id AND x.kind='template' AND x.actor=b.created_by
  LEFT JOIN release_records r ON r.environment_id=s.environment_id AND r.id=s.release_id
- LEFT JOIN delivery_v2_projects d ON d.environment_id=s.environment_id AND d.id=s.delivery_project_id
+ LEFT JOIN delivery_projects d ON d.environment_id=s.environment_id AND d.id=s.delivery_project_id
  WHERE s.environment_id=$1 AND s.run_id=$2`, p, id); e != nil {
 		return e
 	}

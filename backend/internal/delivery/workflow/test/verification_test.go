@@ -27,8 +27,8 @@ func seedCheckVersion(t testing.TB, h *sampleproduct.ClusterHarness) {
 func prepareVerification(t *testing.T, h *sampleproduct.ClusterHarness, name string, configured bool) (string, string) {
 	t.Helper()
 	id, path := readyAcceptance(t, h, name)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned',current_step='execute' WHERE id=$1`, id)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_status='pending',target_key='host:'||id,
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='planned',current_step='execute' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET check_status='pending',target_key='host:'||id,
  to_version_id=CASE WHEN $2 THEN 'checks' ELSE 'no-checks' END,to_version=CASE WHEN $2 THEN '1.0' ELSE '1.1' END WHERE project_id=$1`, id, configured)
 	return id, path + "/actions/verify"
 }
@@ -47,16 +47,16 @@ func TestDeliveryVerifyEligibilityPostgres(t *testing.T) {
 			id, path := prepareVerification(t, h, tc.name, false)
 			switch tc.name {
 			case "draft":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='draft' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET status='draft' WHERE id=$1", id)
 			case "no-digest":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_digest='' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET plan_digest='' WHERE id=$1", id)
 			case "no-items":
-				planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1", id)
+				planExec(t, h.DB, "DELETE FROM delivery_plan_items WHERE project_id=$1", id)
 			case "unfinished":
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='pending' WHERE project_id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install',execution_status='pending' WHERE project_id=$1", id)
 			case "skipped", "waived", "planned-skip":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',current_step='verify' WHERE id=$1", id)
-				planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='skipped',
+				planExec(t, h.DB, "UPDATE delivery_projects SET scenario='deploy',current_step='verify' WHERE id=$1", id)
+				planExec(t, h.DB, `UPDATE delivery_plan_items SET execution_status='skipped',
  action=CASE WHEN $2 THEN 'skip' ELSE 'install' END, waived=$3 WHERE project_id=$1`, id, tc.name == "planned-skip", tc.name == "waived")
 			}
 			var p workflow.Project
@@ -92,9 +92,9 @@ func TestDeliveryVerifyAtomicPostgres(t *testing.T) {
 	seedCheckVersion(t, h)
 	for _, configured := range []bool{false, true} {
 		for _, tc := range []struct{ op, table string }{
-			{"UPDATE", "delivery_v2_projects"},
-			{"UPDATE", "delivery_v2_plan_items"},
-			{"INSERT", "delivery_v2_events"},
+			{"UPDATE", "delivery_projects"},
+			{"UPDATE", "delivery_plan_items"},
+			{"INSERT", "delivery_events"},
 			{"INSERT", "audit_env_events"},
 		} {
 			name := fmt.Sprintf("configured-%t/%s", configured, tc.table)
@@ -120,12 +120,12 @@ func TestDeliveryVerifySnapshotBindingPostgres(t *testing.T) {
 			id, path := prepareVerification(t, h, binding, false)
 			switch binding {
 			case "frozen":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET plan_frozen=true WHERE id=$1", id)
 			case "verify":
 				planExec(t, h.DB, "INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')", id, h.EnvID)
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET verify_run_id=id WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET verify_run_id=id WHERE id=$1", id)
 			case "step":
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_step_id='step' WHERE project_id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_step_id='step' WHERE project_id=$1", id)
 			}
 			p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, id)
 			if err != nil || slices.Contains(p.AllowedActions, "verify") || slices.Contains(p.AllowedActions, "start") {
@@ -157,20 +157,20 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
 				t.Fatal("first verification did not freeze parameters")
 			}
 			if configured {
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET to_version_id='checks',to_version='1.0' WHERE project_id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET to_version_id='checks',to_version='1.0' WHERE project_id=$1", id)
 			}
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
-			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id=id WHERE id=$1`, id)
-			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status)
+			planExec(t, h.DB, `UPDATE delivery_projects SET verify_run_id=id WHERE id=$1`, id)
+			planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status)
  SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,CASE n WHEN 1 THEN 'skip' WHEN 2 THEN 'remove' ELSE 'check' END,'checks','1.0',
  CASE WHEN n=2 THEN 'succeeded' ELSE 'skipped' END
  FROM generate_series(1,96) n`, id, h.EnvID)
 			planExec(t, h.DB, `CREATE OR REPLACE FUNCTION count_verify_updates() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO verify_updates SELECT count(*) FROM changed; RETURN NULL; END $$;
  CREATE TABLE IF NOT EXISTS verify_updates (n int);
- CREATE TRIGGER verify_update AFTER UPDATE ON delivery_v2_plan_items REFERENCING NEW TABLE AS changed
+ CREATE TRIGGER verify_update AFTER UPDATE ON delivery_plan_items REFERENCING NEW TABLE AS changed
  FOR EACH STATEMENT EXECUTE FUNCTION count_verify_updates()`)
-			defer planExec(t, h.DB, "DROP TRIGGER verify_update ON delivery_v2_plan_items")
+			defer planExec(t, h.DB, "DROP TRIGGER verify_update ON delivery_plan_items")
 			wantStatus, wantCode, unconfigured, running := workflow.StatusPendingAcceptance, 200, 95, 0
 			if configured {
 				wantStatus, wantCode, unconfigured, running = workflow.StatusVerifying, 202, 94, 1
@@ -186,12 +186,12 @@ func TestDeliveryVerifyBatchPostgres(t *testing.T) {
  count(*) FILTER (WHERE check_status='running'
    AND (check_details-'startedAt')='{"totalChecks":1,"checks":[]}'::jsonb
    AND (check_details->>'startedAt')::timestamptz <= statement_timestamp()),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND
+ (SELECT count(*) FROM delivery_events WHERE project_id=$1 AND
    ((event_type='verify.started' AND payload->>'verifyRunId'=$2 AND payload->>'stepCount'='1') OR
     (event_type='verify.completed' AND payload->>'passed'='0' AND payload->>'skipped'='2'
      AND payload->>'waived'='0' AND payload->>'pending'='0' AND payload->>'unconfigured'='95'))),
  (SELECT count(*) FROM audit_env_events WHERE resource_id=$1 AND action='delivery.project.verify' AND outcome='success')
- FROM delivery_v2_plan_items WHERE project_id=$1`, id, proj.VerifyRunID).Scan(&commands, &affected, &removed, &skipped, &missing, &checking, &events, &audits); err != nil {
+ FROM delivery_plan_items WHERE project_id=$1`, id, proj.VerifyRunID).Scan(&commands, &affected, &removed, &skipped, &missing, &checking, &events, &audits); err != nil {
 				t.Fatal(err)
 			}
 			planExec(t, h.DB, "DELETE FROM verify_updates")
@@ -211,11 +211,11 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 	svc := h.Server.Workflows
 	for _, n := range []int{1, 100, 1000} {
 		name := fmt.Sprintf("verify-%d", n)
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
  VALUES($1,$2,$1,'sample',$3,'planned','execute','plan')`, name, h.EnvID, workflow.ScenarioDialingTest); err != nil {
 			b.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version)
  SELECT $1||'-'||n::text,$1,$2,'worker','host:'||n::text,n,'check','checks','1.0'
  FROM generate_series(1,$3::int) n`, name, h.EnvID, n); err != nil {
 			b.Fatal(err)
@@ -252,8 +252,8 @@ func TestDeliveryVerifySourcesPostgres(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("source-%d", i), func(t *testing.T) {
 			id, path := prepareVerification(t, h, t.Name(), false)
-			planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='checks' WHERE id=$1`, id)
-			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version_id=$2,to_version=$3 WHERE project_id=$1`, id, tc.id, tc.version)
+			planExec(t, h.DB, `UPDATE delivery_projects SET target_version_id='checks' WHERE id=$1`, id)
+			planExec(t, h.DB, `UPDATE delivery_plan_items SET to_version_id=$2,to_version=$3 WHERE project_id=$1`, id, tc.id, tc.version)
 			before := planState(t, h)
 			resp := h.DoRaw(http.MethodPost, path, map[string]any{}, nil)
 			defer resp.Body.Close()
@@ -301,8 +301,8 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
  VALUES ('new-web','second','web',
  '[{"name":"新版存活","kind":"process","execution":"node","target":"web-v2"},{"name":"新版备用","kind":"process","execution":"node","target":"backup"}]',
  'newdb')`)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET target_key='host:first',replicas=1 WHERE project_id=$1`, id)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,seq,action,to_version_id,to_version,replicas)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET target_key='host:first',replicas=1 WHERE project_id=$1`, id)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,seq,action,to_version_id,to_version,replicas)
  VALUES ('two',$1,$2,'web','host:two','host',1,'check','second','2.0',1),
  ('three',$1,$2,'web','host:three','host',2,'check','second','2.0',1),
  ('four',$1,$2,'web','container:group','container',3,'check','checks','1.0',4),
@@ -317,9 +317,9 @@ func TestDeliveryVerifyGroupsPostgres(t *testing.T) {
  AND input_json->>'totalChecks'='2' AND input_json->'connection'->>'name'='newdb'
  AND input_json->'check'->>'name'=CASE WHEN input_json->>'checkIndex'='0' THEN '新版存活' ELSE '新版备用' END),
  count(*) FILTER (WHERE t.target_key='container:group' AND input_json->>'versionId'='checks' AND input_json->>'expectedReplicas'='4'),
- (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$2 AND service_name='worker' AND check_status='unconfigured')
+ (SELECT count(*) FROM delivery_plan_items WHERE project_id=$2 AND service_name='worker' AND check_status='unconfigured')
  FROM exec_steps s JOIN exec_targets t ON s.id=t.step_id AND t.run_id=s.run_id
- JOIN delivery_v2_plan_items i ON i.project_id=$2 AND i.target_key=t.target_key AND i.service_name=t.service_name
+ JOIN delivery_plan_items i ON i.project_id=$2 AND i.target_key=t.target_key AND i.service_name=t.service_name
  AND i.check_details->>'totalChecks'=s.input_json->>'totalChecks'
  AND i.target_kind=t.target_kind AND s.input_json->>'targetKind'=t.target_kind AND s.input_json->>'product'='sample'
  WHERE s.run_id=$1`, p.VerifyRunID, id).Scan(&steps, &total, &first, &second, &container, &idle); err != nil {
@@ -368,13 +368,13 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	seedCheckVersion(t, h)
 	id, _ := prepareVerification(t, h, "手工跳过", true)
 	svc, ctx := h.Server.Workflows, t.Context()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status,check_status,waived)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status,check_status,waived)
  VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0','skipped','pending',false),
  ('waived',$1,$2,'web','node-c',3,'check','checks','1.0','skipped','waived',true),
  ('reviewed',$1,$2,'web','node-d',4,'check','checks','1.0','skipped','waived',true)`, id, h.EnvID)
 	// The plan row is authoritative. Neither a stale skip event nor an
 	// absent event can turn a check waiver into a permanent exclusion.
-	planExec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,environment_id,event_type,payload) VALUES
+	planExec(t, h.DB, `INSERT INTO delivery_events(project_id,environment_id,event_type,payload) VALUES
  ($1,$2,'item.skip','{"planItemId":"reviewed"}')`, id, h.EnvID)
 	if _, err := svc.SkipOrWaiveItem(ctx, h.EnvID, id, "skip", workflow.ActionRequest{PlanItemID: id, Reason: "本次跳过"}, "tester", "核对人", "user"); err != nil {
 		t.Fatal(err)
@@ -397,7 +397,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	}
 	var preserved bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status='skipped' AND check_status='skipped' AND waived AND waive_reason='本次跳过'
- FROM delivery_v2_plan_items WHERE id=$1`, id).Scan(&preserved); err != nil || !preserved {
+ FROM delivery_plan_items WHERE id=$1`, id).Scan(&preserved); err != nil || !preserved {
 		t.Fatalf("skip preserved=%t err=%v", preserved, err)
 	}
 }
@@ -412,13 +412,13 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			id, _ := prepareVerification(t, h, mode, true)
 			if mode == "execution" {
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',status='failed' WHERE id=$1", id)
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='failed' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET scenario='deploy',status='failed' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install',execution_status='failed' WHERE id=$1", id)
 			} else {
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET check_status='failed' WHERE id=$1", id)
 				if mode == "dialing" {
 					// ScenarioDialingTest omits deployment, not the following checks.
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='skipped' WHERE id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_status='skipped' WHERE id=$1", id)
 				}
 			}
 			waive := func(reason string) workflow.Project {
@@ -480,7 +480,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 				t.Errorf("failed check cannot reopen: step=%q actions=%v", project.CurrentStep, project.AllowedActions)
 			}
 			var matching int
-			if err := h.DB.QueryRowContext(ctx, `SELECT count(DISTINCT event_type) FROM delivery_v2_events
+			if err := h.DB.QueryRowContext(ctx, `SELECT count(DISTINCT event_type) FROM delivery_events
  WHERE environment_id=$1 AND project_id=$2 AND event_type IN ('verify.started','item.updated','verify.completed') AND step_key=$3`,
 				h.EnvID, id, verifyStep).Scan(&matching); err != nil || matching != 3 {
 				t.Errorf("expected three event types on %s: got %d err=%v", verifyStep, matching, err)
@@ -519,9 +519,9 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	id, path := readyAcceptance(t, h, "逐项处理检查失败")
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verify_failed',current_step='verify' WHERE id=$1", id)
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='skipped',check_status='failed',waived=true WHERE id=$1", id)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status,waived)
+	planExec(t, h.DB, "UPDATE delivery_projects SET status='verify_failed',current_step='verify' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_status='skipped',check_status='failed',waived=true WHERE id=$1", id)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status,waived)
  VALUES('second',$1,$2,'worker','host:second','check','skipped','failed',true)`, id, h.EnvID)
 	var p workflow.Project
 	h.API("GET", path, nil, 200, &p)
@@ -540,7 +540,7 @@ func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
 		t.Errorf("partial decision closed verification: status=%s summary=%+v", p.Status, p.Summary)
 	}
 	before := planState(t, h)
-	restore := testkit.SkipWrite(t, h.DB, "UPDATE", "delivery_v2_projects")
+	restore := testkit.SkipWrite(t, h.DB, "UPDATE", "delivery_projects")
 	decide("second", 500)
 	restore()
 	if before != planState(t, h) {
@@ -565,8 +565,8 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 				t.Helper()
 				id, _ := prepareVerification(t, h, t.Name(), mode == "configured")
 				if mode == "skip-all" {
-					planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='rollback' WHERE id=$1", id)
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped',check_status='skipped' WHERE project_id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_projects SET scenario='rollback' WHERE id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_plan_items SET action='skip',execution_status='skipped',check_status='skipped' WHERE project_id=$1", id)
 				}
 				action := "verify"
 				if mode == "skip-all" {
@@ -575,8 +575,8 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 				return id, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/" + action
 			}
 			for _, tc := range []struct{ op, table string }{
-				{"UPDATE", "delivery_v2_projects"},
-				{"INSERT", "delivery_v2_events"},
+				{"UPDATE", "delivery_projects"},
+				{"INSERT", "delivery_events"},
 				{"INSERT", "audit_env_events"},
 			} {
 				t.Run(tc.table, func(t *testing.T) {
@@ -593,7 +593,7 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 			if mode == "configured" {
 				t.Run("lost-check-definition", func(t *testing.T) {
 					id, path := seed(t)
-					planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET to_version_id='missing' WHERE project_id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_plan_items SET to_version_id='missing' WHERE project_id=$1", id)
 					before := planState(t, h)
 					h.API(http.MethodPost, path, map[string]any{}, 422, nil)
 					if planState(t, h) != before {
@@ -620,9 +620,9 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 			}
 			var events, audits, snapshots int
 			if err := h.DB.QueryRowContext(t.Context(), `SELECT
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type=$2),
+ (SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type=$2),
  (SELECT count(*) FROM audit_env_events WHERE resource_id=$1 AND action=$3 AND outcome='success'),
- (SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1)`, id, event, action).Scan(&events, &audits, &snapshots); err != nil || events != 1 || audits != 1 || snapshots != 1 {
+ (SELECT count(*) FROM delivery_param_snapshots WHERE project_id=$1)`, id, event, action).Scan(&events, &audits, &snapshots); err != nil || events != 1 || audits != 1 || snapshots != 1 {
 				t.Errorf("events=%d audits=%d snapshots=%d err=%v", events, audits, snapshots, err)
 			}
 		})

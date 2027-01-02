@@ -104,8 +104,8 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
   ORDER BY e.seq ASC
   LIMIT $2 FOR UPDATE OF e SKIP LOCKED
 ) RETURNING row_to_json(t)::text`},
-		{"交付工程事件清理", "delivery_v2_events", logCutoff, `DELETE FROM delivery_v2_events t WHERE seq IN (
-  SELECT e.seq FROM delivery_v2_events e JOIN delivery_v2_projects p ON p.id=e.project_id
+		{"交付工程事件清理", "delivery_events", logCutoff, `DELETE FROM delivery_events t WHERE seq IN (
+  SELECT e.seq FROM delivery_events e JOIN delivery_projects p ON p.id=e.project_id
   WHERE p.status IN ('accepted','abandoned') AND p.finished_at IS NOT NULL AND p.finished_at < $1
   ORDER BY e.seq ASC
   LIMIT $2 FOR UPDATE OF e SKIP LOCKED

@@ -54,7 +54,7 @@ func TestDeliveryProjectStatusPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.AddEnvironment(t, db, "e")
-	const insert = `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES($1,'e',$1,'sample','deploy',$1)`
+	const insert = `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status) VALUES($1,'e',$1,'sample','deploy',$1)`
 	for _, status := range []string{"draft", "planned", "running", "stopped", "pending_verification", "verifying", "verify_failed", "pending_acceptance", "accepted", "failed", "abandoned"} {
 		if _, err := db.ExecContext(t.Context(), insert, status); err != nil {
 			t.Fatalf("%s: %v", status, err)
@@ -69,17 +69,17 @@ func TestPlanRollbackTimeoutPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.AddEnvironment(t, db, "e")
-	_, err := db.ExecContext(t.Context(), `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	_, err := db.ExecContext(t.Context(), `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES ('p','e','one','sample','rollback','planned');
- INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action) VALUES('i','p','e','db','db-1','rollback')`)
+ INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action) VALUES('i','p','e','db','db-1','rollback')`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var timeout int
-	if err := db.QueryRowContext(t.Context(), "SELECT rollback_timeout_seconds FROM delivery_v2_plan_items WHERE id='i'").Scan(&timeout); err != nil || timeout != 0 {
+	if err := db.QueryRowContext(t.Context(), "SELECT rollback_timeout_seconds FROM delivery_plan_items WHERE id='i'").Scan(&timeout); err != nil || timeout != 0 {
 		t.Fatalf("default timeout: %d %v", timeout, err)
 	}
-	const update = "UPDATE delivery_v2_plan_items SET rollback_timeout_seconds=$1 WHERE id='i'"
+	const update = "UPDATE delivery_plan_items SET rollback_timeout_seconds=$1 WHERE id='i'"
 	if _, err := db.ExecContext(t.Context(), update, 86400); err != nil {
 		t.Fatal(err)
 	}

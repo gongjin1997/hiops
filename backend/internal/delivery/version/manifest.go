@@ -163,41 +163,41 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 	return rules
 }
 
-// ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor
+// ParseAndValidateManifest parses raw Manifest v2 JSON, rejects original vendor
 // 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
 // optional Ed25519 signature (Decision D3 & D4).
-func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
+func ParseAndValidateManifest(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (Manifest, string, bool, error) {
 	if len(raw) == 0 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空")
+		return Manifest{}, "", false, httpx.Rejection("清单文件为空")
 	}
-	var m ManifestV2
+	var m Manifest
 	if err := httpx.StrictJSON(bytes.NewReader(raw), &m); err != nil {
-		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
+		return Manifest{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
 	}
 	if m.FormatVersion != 2 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单 formatVersion 必须为 2")
+		return Manifest{}, "", false, httpx.Rejection("清单 formatVersion 必须为 2")
 	}
 	// Check the original values before applying defaults or normalizing fields.
 	if requireSig && m.Signature == "" {
-		return ManifestV2{}, "", false, httpx.Rejection("当前策略要求产品版本清单必须带有效签名")
+		return Manifest{}, "", false, httpx.Rejection("当前策略要求产品版本清单必须带有效签名")
 	}
 	if requireSig && len(pubKey) != ed25519.PublicKeySize {
-		return ManifestV2{}, "", false, httpx.Rejection("未配置用于验签的 Ed25519 公钥")
+		return Manifest{}, "", false, httpx.Rejection("未配置用于验签的 Ed25519 公钥")
 	}
 	signedVerified := m.Signature != "" && len(pubKey) == ed25519.PublicKeySize
 	if signedVerified && !VerifyManifestSignature(m, pubKey) {
-		return ManifestV2{}, "", false, httpx.Rejection("产品版本清单签名校验失败（清单可能已被篡改）")
+		return Manifest{}, "", false, httpx.Rejection("产品版本清单签名校验失败（清单可能已被篡改）")
 	}
 	m.Product = strings.TrimSpace(m.Product)
 	m.Version = strings.TrimSpace(m.Version)
 	if m.Product == "" || !versionStrPattern.MatchString(m.Product) {
-		return ManifestV2{}, "", false, httpx.Rejection("清单缺少合法的产品标识 product")
+		return Manifest{}, "", false, httpx.Rejection("清单缺少合法的产品标识 product")
 	}
 	if !versionStrPattern.MatchString(m.Version) {
-		return ManifestV2{}, "", false, httpx.Rejection("清单版本号 version 格式无效")
+		return Manifest{}, "", false, httpx.Rejection("清单版本号 version 格式无效")
 	}
 	if len(m.Services) == 0 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单 services 不能为空")
+		return Manifest{}, "", false, httpx.Rejection("清单 services 不能为空")
 	}
 
 	// Validate mandatory SHA-256 on every artifact and unique artifact IDs.
@@ -208,29 +208,29 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		a.ServiceName = strings.TrimSpace(a.ServiceName)
 		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 		if a.ID == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
+			return Manifest{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
 		}
 		if strings.ContainsAny(a.ID, "/\\\x00") {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
+			return Manifest{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
 		if !kitPath(a.Path) {
-			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
+			return Manifest{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		// The package digest authenticates the transferred file. Kubernetes
 		// selects a registry manifest or index by a separate OCI digest.
 		if a.Type == "image" {
 			digest, ok := strings.CutPrefix(a.ImageDigest, "sha256:")
 			if !ok || !agentproto.ValidSHA256(digest) || digest != strings.ToLower(digest) {
-				return ManifestV2{}, "", false, fmt.Errorf("镜像 %s 需要有效的 image_digest，请填写 sha256: 和 64 位小写十六进制镜像清单或索引摘要", a.ID)
+				return Manifest{}, "", false, fmt.Errorf("镜像 %s 需要有效的 image_digest，请填写 sha256: 和 64 位小写十六进制镜像清单或索引摘要", a.ID)
 			}
 			if a.Version != "" && !imageTagPattern.MatchString(a.Version) {
-				return ManifestV2{}, "", false, fmt.Errorf("镜像 %s 的 version 只能填写镜像标签", a.ID)
+				return Manifest{}, "", false, fmt.Errorf("镜像 %s 的 version 只能填写镜像标签", a.ID)
 			}
 		} else if a.ImageDigest != "" {
-			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 只有 image 类型可以声明 image_digest", a.ID)
+			return Manifest{}, "", false, fmt.Errorf("制品 %s 只有 image 类型可以声明 image_digest", a.ID)
 		}
 		if !agentproto.ValidSHA256(a.ChecksumSHA256) {
-			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
+			return Manifest{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
 		}
 	}
 
@@ -244,16 +244,16 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			c.Type = "postgres"
 		}
 		if c.Name == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
+			return Manifest{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
 		}
 		if connByName[c.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("connections 存在重复连接名称: %s", c.Name)
+			return Manifest{}, "", false, fmt.Errorf("connections 存在重复连接名称: %s", c.Name)
 		}
 		if c.Type != "postgres" {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
+			return Manifest{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
 		}
 		if !dbconn.ValidName(c.Name) {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效的数据库连接名称", c.Name)
+			return Manifest{}, "", false, fmt.Errorf("连接 %s 请使用有效的数据库连接名称", c.Name)
 		}
 		connByName[c.Name] = true
 	}
@@ -274,23 +274,23 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			s.SQLVersion = m.Version
 		}
 		if s.SQLFile == "" && (s.SQLRollbackFile != "" || s.SQLVersion != "") {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 只有声明 sqlFile 后才能指定 SQL 版本和回退文件", s.Name)
+			return Manifest{}, "", false, fmt.Errorf("服务 %s 只有声明 sqlFile 后才能指定 SQL 版本和回退文件", s.Name)
 		}
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
 		if s.Name == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
+			return Manifest{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
 		}
 		var resourceErrors httpx.FieldErrors
 		ValidateResourceSpec(s.DefaultSpec, "defaultSpec", &resourceErrors)
 		if err := resourceErrors.Err(); err != nil {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的默认规格无效，%w", s.Name, err)
+			return Manifest{}, "", false, fmt.Errorf("服务 %s 的默认规格无效，%w", s.Name, err)
 		}
 		s.DependsOn = dependencyNames(s.DependsOn)
 		if s.Connection != "" && !connByName[s.Connection] {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
+			return Manifest{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 		}
 		if strings.TrimSpace(s.SQLFile) != "" && s.Connection == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
+			return Manifest{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
 		}
 		if s.Tier == "" {
 			s.Tier = "M3"
@@ -309,15 +309,15 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		for j := range s.Checks {
 			if err := s.Checks[j].normalize(s.DeployMode); err != nil {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的第 %d 项检查无效，%s", s.Name, j+1, err))
+				return Manifest{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的第 %d 项检查无效，%s", s.Name, j+1, err))
 			}
 		}
 		if s.TemplateRef != "" && !s.Supports("host") && !s.Supports("database") {
-			return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
+			return Manifest{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的模板只适用于主机或数据库", s.Name))
 		}
 		for _, ref := range s.files() {
 			if ref.path != "" && !kitPath(ref.path) {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 必须是版本包内的相对文件路径", s.Name, ref.kind))
+				return Manifest{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 必须是版本包内的相对文件路径", s.Name, ref.kind))
 			}
 		}
 		if s.DefaultReplicas <= 0 {
@@ -329,10 +329,10 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 	index, err := IndexDeployment(m.Services, m.Artifactory)
 	if err != nil {
-		return ManifestV2{}, "", false, err
+		return Manifest{}, "", false, err
 	}
 	if _, err := serviceOrder(m.Services, false, true); err != nil {
-		return ManifestV2{}, "", false, err
+		return Manifest{}, "", false, err
 	}
 
 	// Validate scripts have valid SHA-256, unique names, valid action, and max 1 script per (service, action) (B03).
@@ -346,29 +346,29 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		sc.Action = manifestScriptAction(sc.Action)
 		sc.SHA256 = strings.ToLower(strings.TrimSpace(sc.SHA256))
 		if sc.Name == "" || scriptNames[sc.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本名称为空或重复: %q", sc.Name)
+			return Manifest{}, "", false, fmt.Errorf("脚本名称为空或重复: %q", sc.Name)
 		}
 		if sc.Action == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 的动作类型无效（仅支持 install/upgrade/rollback/uninstall）", sc.Name)
+			return Manifest{}, "", false, fmt.Errorf("脚本 %s 的动作类型无效（仅支持 install/upgrade/rollback/uninstall）", sc.Name)
 		}
 		scriptNames[sc.Name] = true
 		if sc.Service != "" {
 			pairKey := serviceAction{sc.Service, sc.Action}
 			if prevName, dup := svcActionSeen[pairKey]; dup {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 存在多个 %s 动作脚本（%s 与 %s），同一服务同一动作最多一个脚本", sc.Service, sc.Action, prevName, sc.Name)
+				return Manifest{}, "", false, fmt.Errorf("服务 %s 存在多个 %s 动作脚本（%s 与 %s），同一服务同一动作最多一个脚本", sc.Service, sc.Action, prevName, sc.Name)
 			}
 			svcActionSeen[pairKey] = sc.Name
 		}
 		if !agentproto.ValidSHA256(sc.SHA256) {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
+			return Manifest{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
 		}
 		if !kitPath(sc.Path) {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
+			return Manifest{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
 		}
 	}
 
 	if err := m.validateParameters(index.Services); err != nil {
-		return ManifestV2{}, "", false, err
+		return Manifest{}, "", false, err
 	}
 
 	// 模板内联脚本随制品一起校验。其余主机服务必须直接声明安装脚本。
@@ -379,13 +379,13 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 	if len(undeployable) > 0 {
-		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
+		return Manifest{}, "", false, errors.New(strings.Join(undeployable, "；"))
 	}
 
 	return m, store.SHA256Hex(raw), signedVerified, nil
 }
 
-func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error {
+func (m *Manifest) validateParameters(services map[string]*ServiceSpec) error {
 	var badParamKeys []string
 	seenBadKey := map[string]bool{}
 	recordBadKey := func(k string) {
@@ -612,8 +612,8 @@ func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpe
 	return ConnectionSpec{}, false
 }
 
-// VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.
-func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
+// VerifyManifestSignature verifies the Ed25519 signature over canonical Manifest JSON.
+func VerifyManifestSignature(m Manifest, pub ed25519.PublicKey) bool {
 	if m.Signature == "" || len(pub) != ed25519.PublicKeySize {
 		return false
 	}

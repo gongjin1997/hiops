@@ -167,7 +167,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Fatal("execution lost the approved container parameters")
 	}
 	var metadata []byte
-	if err := h.DB.QueryRowContext(t.Context(), "SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", queued.ParamSnapshotID, p.ID).Scan(&metadata); err != nil {
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT redacted_json FROM delivery_param_snapshots WHERE id=$1 AND project_id=$2", queued.ParamSnapshotID, p.ID).Scan(&metadata); err != nil {
 		t.Fatal(err)
 	}
 	var entries []site.RedactedParamEntry

@@ -19,9 +19,9 @@ func oneReceipt(step execution.Step, target execution.Target) []execution.Termin
 func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run, execution.Step) {
 	t.Helper()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id,param_snapshot_id)
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,verify_run_id,param_snapshot_id)
     VALUES ('p',$1,'p','sample','deploy','running','deploy_run','r','v','checks')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id)
     VALUES ('i','p',$1,'svc','host:h','check','r','s')`, h.EnvID)
 	run := execution.Run{ID: "r", EnvID: h.EnvID, SourceRef: "p", Kind: execution.KindDeliveryPlan, Status: execution.StatusSucceeded}
 	step := execution.Step{ID: "s", RunID: "r", ExecutorType: "script", Status: execution.StatusSucceeded, Targets: []execution.Target{
@@ -41,7 +41,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 		t.Run(run.Kind, func(t *testing.T) {
 			ctx := t.Context()
 			for _, status := range []string{workflow.StatusStopped, workflow.StatusAbandoned, workflow.StatusAccepted, workflow.StatusPendingVerification, workflow.StatusPendingAcceptance} {
-				planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, status)
+				planExec(t, h.DB, `UPDATE delivery_projects SET status=$1 WHERE id='p'`, status)
 				tx, err := h.DB.BeginTx(ctx, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -52,7 +52,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 				}
 				var after string
 				var events int
-				if err := tx.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM delivery_v2_events WHERE project_id='p') FROM delivery_v2_projects WHERE id='p'`).Scan(&after, &events); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM delivery_events WHERE project_id='p') FROM delivery_projects WHERE id='p'`).Scan(&after, &events); err != nil {
 					t.Fatal(err)
 				}
 				if after != status || events != 0 {
@@ -70,11 +70,11 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 				st.RunID, tgt.RunID = run.ID, run.ID
 				st.ExecutorType = "serviceCheck"
 				st.Input = checkReceipt(h.EnvID, 0, 1, execution.StatusSucceeded).Step.Input
-				planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='v1',to_version_id='one',check_status='running',check_details='{"totalChecks":1,"checks":[]}' WHERE id='i'`)
+				planExec(t, h.DB, `UPDATE delivery_plan_items SET to_version='v1',to_version_id='one',check_status='running',check_details='{"totalChecks":1,"checks":[]}' WHERE id='i'`)
 				st.Targets = []execution.Target{tgt}
 			}
-			planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$1 WHERE id='p'`, phase)
-			for _, table := range []string{"delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events"} {
+			planExec(t, h.DB, `UPDATE delivery_projects SET status=$1 WHERE id='p'`, phase)
+			for _, table := range []string{"delivery_projects", "delivery_plan_items", "delivery_events"} {
 				t.Run(table, func(t *testing.T) {
 					tx, err := h.DB.BeginTx(ctx, nil)
 					if err != nil {
@@ -85,7 +85,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
     CREATE TRIGGER omit_write BEFORE UPDATE OR INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_write()`); err != nil {
 						t.Fatal(err)
 					}
-					if table == "delivery_v2_plan_items" {
+					if table == "delivery_plan_items" {
 						err = svc.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(st, tgt))
 					} else {
 						err = svc.ApplyRunTerminalTx(ctx, tx, run)
@@ -95,7 +95,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 						t.Errorf("missing %s write must stop kernel commit: %v", table, err)
 					}
 					var events int
-					if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id='p'`).Scan(&events); err != nil || events != 0 {
+					if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_events WHERE project_id='p'`).Scan(&events); err != nil || events != 0 {
 						t.Errorf("events=%d err=%v", events, err)
 					}
 				})
@@ -109,7 +109,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
 	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "wrong SQL target", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
@@ -128,11 +128,11 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			case "other container":
 				st.ExecutorType = "containerDeploy"
 				target.TargetKind, target.TargetKey = "container", "container:other"
-				setup = "UPDATE delivery_v2_plan_items SET target_kind='container',target_key='container:svc'"
+				setup = "UPDATE delivery_plan_items SET target_kind='container',target_key='container:svc'"
 			case "other project":
-				setup = `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
-                  SELECT 'p2',environment_id,'p2',product,scenario,status,execution_run_id FROM delivery_v2_projects WHERE id='p';
-                  UPDATE delivery_v2_plan_items SET project_id='p2' WHERE id='i'`
+				setup = `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id)
+                  SELECT 'p2',environment_id,'p2',product,scenario,status,execution_run_id FROM delivery_projects WHERE id='p';
+                  UPDATE delivery_plan_items SET project_id='p2' WHERE id='i'`
 			case "other step":
 				target.StepID = "another-step"
 			case "other run":
@@ -147,7 +147,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 				st.StepKey, st.ExecutorType = "artsvc:svc:svc:install:two:bundle", "sendArtifact"
 				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
 			case "wrong SQL service", "wrong SQL target", "matching SQL":
-				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test',action='check' WHERE id='i'"
+				setup = "UPDATE delivery_plan_items SET target_kind='database',target_key='database:sample/test',action='check' WHERE id='i'"
 				st.StepKey, st.ExecutorType = "database", "sqlTool"
 				st.Input = []byte(`{"serviceName":"svc","targetKey":"database:sample/test"}`)
 				if test == "wrong SQL service" {
@@ -176,9 +176,9 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 			var status, reason string
 			var events, inventory, duration int
 			err = tx.QueryRowContext(ctx, `SELECT execution_status,reason,duration_ms,
-               (SELECT count(*) FROM delivery_v2_events),
+               (SELECT count(*) FROM delivery_events),
                (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
-               FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &reason, &duration, &events, &inventory)
+               FROM delivery_plan_items WHERE id='i'`).Scan(&status, &reason, &duration, &events, &inventory)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install' WHERE id='i'")
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('s','r','install','script','succeeded');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t1','r','s','host','host:other','succeeded')`)
@@ -210,7 +210,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 		var inventory int
 		if err := h.DB.QueryRowContext(ctx, `SELECT execution_status,
             (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
-            FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &inventory); err != nil {
+            FROM delivery_plan_items WHERE id='i'`).Scan(&status, &inventory); err != nil {
 			t.Fatal(err)
 		}
 		if status != want || inventory != writes {
@@ -218,7 +218,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 		}
 	}
 	check("pending", 0)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending';
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET execution_status='pending';
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t2','r','s','host','host:also-other','succeeded')`)
 	check("pending", 0)
 	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running',service_name='wrong' WHERE id='t2';
@@ -232,7 +232,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	check("succeeded", 1)
 	// A poll that beats the callback must retain the SQL summary and
 	// executor duration as well as the final status.
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending',execution_step_id='sql',
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET execution_status='pending',execution_step_id='sql',
      action='check',target_kind='database',target_key='database:sample/test' WHERE id='i';
  INSERT INTO exec_steps(id,run_id,step_key,executor_type,input_json,status)
  VALUES ('sql','r','setup','sqlTool','{"serviceName":"svc","targetKey":"database:sample/test"}','succeeded');
@@ -241,7 +241,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	check("succeeded", 1)
 	var reason string
 	var duration int
-	if err := h.DB.QueryRowContext(ctx, "SELECT reason,duration_ms FROM delivery_v2_plan_items WHERE id='i'").Scan(&reason, &duration); err != nil || reason != "applied" || duration != 33 {
+	if err := h.DB.QueryRowContext(ctx, "SELECT reason,duration_ms FROM delivery_plan_items WHERE id='i'").Scan(&reason, &duration); err != nil || reason != "applied" || duration != 33 {
 		t.Fatalf("SQL summary=%q duration=%d err=%v", reason, duration, err)
 	}
 }
@@ -251,8 +251,8 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	ctx := t.Context()
 	svc := h.Server.Workflows
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','unconfirmed')`, h.EnvID)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed' WHERE id='p';
-    UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE id='i';
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='failed' WHERE id='p';
+    UPDATE delivery_plan_items SET execution_status='unconfirmed' WHERE id='i';
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('s','r','install','script','unconfirmed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count) VALUES ('t','r','s','host','host:other','unconfirmed',1);
     INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message) VALUES ('a','r','s','t',1,'unconfirmed','test-attempt')`)
@@ -294,7 +294,7 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	reject()
 	planExec(t, h.DB, `UPDATE exec_runs SET source_ref='p';
     UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other","targetKey":"database:sample/test"}';
-    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:sample/test';
+    UPDATE delivery_plan_items SET target_kind='database',target_key='database:sample/test';
     UPDATE exec_targets SET target_kind='database',target_key='database:sample/test',service_name='svc'`)
 	reject()
 	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc","targetKey":"database:sample/test"}';
@@ -321,10 +321,10 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install' WHERE id='i';
- INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
- SELECT 'p2',environment_id,'p2',product,scenario,status,'r2' FROM delivery_v2_projects WHERE id='p';
- INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET action='install' WHERE id='i';
+ INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id)
+ SELECT 'p2',environment_id,'p2',product,scenario,status,'r2' FROM delivery_projects WHERE id='p';
+ INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES
  ('right','p','digest-p','fixture'),('wrong','p2','digest-p2','fixture'),('empty','p','','fixture')`)
 	for _, tc := range []struct {
 		name, snapshot, digest string
@@ -342,7 +342,7 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err = tx.ExecContext(ctx, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id='p'", tc.snapshot); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE delivery_projects SET param_snapshot_id=$1 WHERE id='p'", tc.snapshot); err != nil {
 				t.Fatal(err)
 			}
 			err = worker.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(step, step.Targets[0]))
@@ -352,8 +352,8 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 			if err != nil {
 				var rows int
 				if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory)
-				    + (SELECT count(*) FROM delivery_v2_events)
-				    + (SELECT count(*) FROM delivery_v2_plan_items WHERE execution_status<>'pending')`).Scan(&rows); err != nil || rows != 0 {
+				    + (SELECT count(*) FROM delivery_events)
+				    + (SELECT count(*) FROM delivery_plan_items WHERE execution_status<>'pending')`).Scan(&rows); err != nil || rows != 0 {
 					t.Fatalf("inventory/events/changed items=%d err=%v", rows, err)
 				}
 				return
@@ -378,7 +378,7 @@ func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 		{"confirm-succeeded", "item.confirm_succeeded", "delivery.item.confirm_succeeded", "succeeded"},
 		{"reconcile", "item.reconciled", "delivery.item.reconcile", "unconfirmed"},
 	} {
-		for _, fault := range []string{"delivery_v2_events", "audit_env_events", ""} {
+		for _, fault := range []string{"delivery_events", "audit_env_events", ""} {
 			id := tc.mode + "-" + fault
 			t.Run(id, func(t *testing.T) {
 				seedResolution(t, h, id)
@@ -403,7 +403,7 @@ func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 				var status string
 				var events, business, kernel int
 				err = h.DB.QueryRowContext(ctx, `SELECT t.status,
- (SELECT count(*) FROM delivery_v2_events d JOIN delivery_v2_projects p ON p.id=d.project_id
+ (SELECT count(*) FROM delivery_events d JOIN delivery_projects p ON p.id=d.project_id
   WHERE d.environment_id=$1 AND d.project_id=$2 AND d.event_type=$3 AND d.status=p.status AND d.payload->>'targetId'=$2),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action=$4),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action LIKE 'execution.%')
@@ -422,10 +422,10 @@ func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 
 func seedResolution(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 	t.Helper()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,plan_digest,param_snapshot_id)
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,plan_digest,param_snapshot_id)
  VALUES ($1,$2,$1,'sample','deploy','failed','deploy_run',$1,'plan',$1)`, id, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES ($1,$1,'frozen','fixture')`, id)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id,execution_status,attempt_count)
+	planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES ($1,$1,'frozen','fixture')`, id)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id,execution_status,attempt_count)
  VALUES ($1,$1,$2,'svc','host:'||$1,'install',$1,$1,'unconfirmed',1)`, id, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ($1,$2,'delivery_plan',$1,'unconfirmed')`, id, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ($1,$1,'install','script','unconfirmed')`, id)
@@ -471,11 +471,11 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), h.Server.Workflows
 	for _, tc := range []struct{ name, change string }{
-		{"item-retried", "UPDATE delivery_v2_plan_items SET attempt_count=attempt_count+1 WHERE id=$1"},
-		{"other-run", "UPDATE delivery_v2_projects SET execution_run_id='new' WHERE id=$1"},
-		{"other-step", "UPDATE delivery_v2_projects SET current_step='verify' WHERE id=$1"},
-		{"other-verify", "UPDATE delivery_v2_projects SET verify_run_id='new' WHERE id=$1"},
-		{"stopped", "UPDATE delivery_v2_projects SET status='stopped' WHERE id=$1"},
+		{"item-retried", "UPDATE delivery_plan_items SET attempt_count=attempt_count+1 WHERE id=$1"},
+		{"other-run", "UPDATE delivery_projects SET execution_run_id='new' WHERE id=$1"},
+		{"other-step", "UPDATE delivery_projects SET current_step='verify' WHERE id=$1"},
+		{"other-verify", "UPDATE delivery_projects SET verify_run_id='new' WHERE id=$1"},
+		{"stopped", "UPDATE delivery_projects SET status='stopped' WHERE id=$1"},
 		{"target-retried", `WITH attempt AS (
  INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
  VALUES ($1||'-retry',$1,$1,$1,2,'unconfirmed'))
@@ -517,10 +517,10 @@ func TestDeliveryResolutionStalePostgres(t *testing.T) {
 			var unchanged bool
 			err = h.DB.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND status='unconfirmed') AND
- EXISTS(SELECT 1 FROM delivery_v2_plan_items WHERE id=$1 AND execution_status='unconfirmed') AND
+ EXISTS(SELECT 1 FROM delivery_plan_items WHERE id=$1 AND execution_status='unconfirmed') AND
  NOT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE target_key='host:'||$1) AND
  NOT EXISTS(SELECT 1 FROM exec_events WHERE run_id=$1) AND
- NOT EXISTS(SELECT 1 FROM delivery_v2_events WHERE project_id=$1) AND
+ NOT EXISTS(SELECT 1 FROM delivery_events WHERE project_id=$1) AND
  NOT EXISTS(SELECT 1 FROM audit_env_events WHERE resource_id=$1)`, tc.name).Scan(&unchanged)
 			if err != nil || !unchanged {
 				t.Errorf("stale decision left records: err=%v", err)
@@ -546,7 +546,7 @@ func seedPendingPrerequisites(t *testing.T) *sampleproduct.ClusterHarness {
         ('script','stage-1','deploy','host','host:stage-1','svc','pending',0);
  INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status)
  VALUES ('a2','stage-1','stage-2','target-2',1,'manual_intervention');
- UPDATE delivery_v2_plan_items SET execution_step_id='deploy' WHERE id='stage-1'`)
+ UPDATE delivery_plan_items SET execution_step_id='deploy' WHERE id='stage-1'`)
 	return h
 }
 
@@ -555,10 +555,10 @@ func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
 	// 重试前的绑定仍指向同一主机和步骤，不能盖掉当前批次的待核对制品和尝试记录。
 	planExec(t, h.DB, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message)
  VALUES('script-attempt','stage-1','deploy','script',1,'failed','first attempt');
- INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,execution_status,execution_id,execution_step_id)
- SELECT 'stale',project_id,environment_id,seq+1,'other',target_key,action,execution_status,'previous',execution_step_id FROM delivery_v2_plan_items WHERE id='stage-1'`)
+ INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,execution_status,execution_id,execution_step_id)
+ SELECT 'stale',project_id,environment_id,seq+1,'other',target_key,action,execution_status,'previous',execution_step_id FROM delivery_plan_items WHERE id='stage-1'`)
 	for _, seq := range []int{100, -100} {
-		planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET seq=$1 WHERE id='stale'`, seq)
+		planExec(t, h.DB, `UPDATE delivery_plan_items SET seq=$1 WHERE id='stale'`, seq)
 		p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
 		if err != nil || len(p.PlanItems) != 2 {
 			t.Fatalf("read plan: items=%d err=%v", len(p.PlanItems), err)
@@ -580,7 +580,7 @@ func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
 	for _, mode := range []string{"skip", "waive"} {
 		t.Run(mode, func(t *testing.T) {
 			// A different file can fail before this file has a receipt.
-			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='stage-1'")
+			planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_status='failed' WHERE id='stage-1'")
 			detail, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
 			if err != nil {
 				t.Fatal(err)
@@ -638,13 +638,13 @@ func TestDeliveryTransferLogTargetPostgres(t *testing.T) {
 			t.Fatalf("expected log for %s without a script attempt, items=%+v err=%v", want, p.PlanItems, err)
 		}
 	}
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed';
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET execution_status='failed';
         UPDATE exec_targets SET status='failed' WHERE id='stage-1'`)
 	check("target-2") // 另一份文件尚待核对。
 	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='target-2'`)
 	check("stage-1")
 	planExec(t, h.DB, `UPDATE exec_targets SET status='running' WHERE id='stage-1';
-        UPDATE delivery_v2_plan_items SET execution_status='running'`)
+        UPDATE delivery_plan_items SET execution_status='running'`)
 	check("stage-1")
 	planExec(t, h.DB, `UPDATE exec_targets SET service_name='other' WHERE id='stage-1'`)
 	check("script")
@@ -713,8 +713,8 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
  (SELECT count(*) FROM exec_targets WHERE status='succeeded' AND id IN ('stage-1','target-2')),
  (SELECT count(*) FROM exec_targets WHERE status='pending' AND attempt_count=0 AND id='script'),
  (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='stage-1'),
- (SELECT count(DISTINCT payload->>'targetId') FROM delivery_v2_events WHERE project_id='stage-1' AND event_type='item.confirm_succeeded'),
- status FROM delivery_v2_projects WHERE id='stage-1'`).Scan(&checks, &delivered, &inventory, &events, &status)
+ (SELECT count(DISTINCT payload->>'targetId') FROM delivery_events WHERE project_id='stage-1' AND event_type='item.confirm_succeeded'),
+ status FROM delivery_projects WHERE id='stage-1'`).Scan(&checks, &delivered, &inventory, &events, &status)
 	if err != nil || checks != 2 || delivered != 1 || inventory != 0 || events != 2 || status != "running" {
 		t.Fatalf("confirmed=%d pending script=%d inventory=%d events=%d status=%q error=%v", checks, delivered, inventory, events, status, err)
 	}
@@ -725,7 +725,7 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	svc := h.Server.Workflows
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install' WHERE id='i'")
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,depends_on) VALUES
     ('a','r','artsvc:svc:svc:install:two:one','sendArtifact','running','[]'),
@@ -746,7 +746,7 @@ func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
 		var inventory int
 		if err := h.DB.QueryRowContext(t.Context(), `SELECT execution_status,execution_step_id,started_at,finished_at,
             (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
-            FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &step, &start, &end, &inventory); err != nil {
+            FROM delivery_plan_items WHERE id='i'`).Scan(&status, &step, &start, &end, &inventory); err != nil {
 			t.Fatal(err)
 		}
 		want := time.Date(2026, 1, 2, 10, minute, 0, 0, time.UTC)

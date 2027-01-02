@@ -41,7 +41,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	after, fresh := connectionRing(t, "new", map[string]string{"new": newKey})
 	for _, q := range []string{
 		`INSERT INTO iam_users(id,username,name,password_hash) VALUES('u1','u1','u1','x')`,
-		`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('proj','east','proj','prod','deploy','draft')`,
+		`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status) VALUES('proj','east','proj','prod','deploy','draft')`,
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -79,8 +79,8 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,signing_enc) VALUES('c2','c2','c2','webhook',false,'{task}',$1)`},
 		"delivery_site_param_values.value_text": {site.ParamSecretOwner("east", "prod", "environment", "", "DB_PASSWORD"), marked,
 			`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text,sensitive) VALUES('p1','east','prod','DB_PASSWORD',$1,true)`},
-		"delivery_v2_param_snapshots.values_enc": {site.SnapshotSecretOwner("s1"), marked,
-			`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('s1','proj','d',$1)`},
+		"delivery_param_snapshots.values_enc": {site.SnapshotSecretOwner("s1"), marked,
+			`INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES('s1','proj','d',$1)`},
 		"deploy_template_passwords.sealed": {deployapi.PasswordOwner("east", "tpl", "digest"), bytea,
 			`INSERT INTO deploy_template_passwords(environment_id,id,template_id,step_digest,sealed) VALUES('east','pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,

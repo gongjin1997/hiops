@@ -27,8 +27,8 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 		t.Helper()
 		var p, e int
 		if err := h.DB.QueryRowContext(ctx, `SELECT
-      (SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1),
-      (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND event_type='project.created')`, h.EnvID).Scan(&p, &e); err != nil {
+      (SELECT count(*) FROM delivery_projects WHERE environment_id=$1),
+      (SELECT count(*) FROM delivery_events WHERE environment_id=$1 AND event_type='project.created')`, h.EnvID).Scan(&p, &e); err != nil {
 			t.Fatal(err)
 		}
 		a := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create")
@@ -36,7 +36,7 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 			t.Fatalf("drafts=%d events=%d audits=%d", p, e, a)
 		}
 	}
-	for _, table := range []string{"delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
+	for _, table := range []string{"delivery_projects", "delivery_events", "audit_env_events"} {
 		t.Run("create/"+table, func(t *testing.T) {
 			defer testkit.SkipWrite(t, h.DB, "INSERT", table)()
 			resp := h.DoRaw("POST", path, create, nil)
@@ -52,13 +52,13 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 	state(t, 1, 1, 1)
 	path += "/" + draft.ID
 	patch := map[string]any{"description": "修改说明", "selectedServices": []string{"web"}}
-	for _, tc := range []struct{ op, table string }{{"UPDATE", "delivery_v2_projects"}, {"INSERT", "audit_env_events"}} {
+	for _, tc := range []struct{ op, table string }{{"UPDATE", "delivery_projects"}, {"INSERT", "audit_env_events"}} {
 		t.Run("edit/"+tc.table, func(t *testing.T) {
 			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			resp := h.DoRaw("PATCH", path, patch, nil)
 			defer resp.Body.Close()
 			var untouched bool
-			if err := h.DB.QueryRowContext(ctx, `SELECT description='' AND cardinality(selected_services)=0 FROM delivery_v2_projects WHERE id=$1`, draft.ID).Scan(&untouched); err != nil {
+			if err := h.DB.QueryRowContext(ctx, `SELECT description='' AND cardinality(selected_services)=0 FROM delivery_projects WHERE id=$1`, draft.ID).Scan(&untouched); err != nil {
 				t.Fatal(err)
 			}
 			if resp.StatusCode != 500 || !untouched || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update") != 0 {
@@ -95,13 +95,13 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step) VALUES ($1,$2,$1,'sample','dialingTest','draft','scene_confirm')`, mode, h.EnvID)
+			planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step) VALUES ($1,$2,$1,'sample','dialingTest','draft','scene_confirm')`, mode, h.EnvID)
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET selected_services=ARRAY['api'],plan_frozen=$2,status=CASE WHEN $3 THEN 'abandoned' ELSE 'draft' END WHERE id=$1`, mode, mode == "frozen", mode == "abandoned"); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_projects SET selected_services=ARRAY['api'],plan_frozen=$2,status=CASE WHEN $3 THEN 'abandoned' ELSE 'draft' END WHERE id=$1`, mode, mode == "frozen", mode == "abandoned"); err != nil {
 				t.Fatal(err)
 			}
 			before := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update")
@@ -111,14 +111,14 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 				_, err := svc.UpdateProjectConfig(ctx, h.EnvID, mode, workflow.UpdateProjectConfigRequest{Description: &text}, "operator", "operator", "user")
 				result <- err
 			}()
-			waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)
+			waitForLockWaiterOnTable(t, h.DB, "delivery_projects", 8*time.Second)
 			if err := tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
 			err = <-result
 			var description string
 			var selected bool
-			if e := h.DB.QueryRowContext(ctx, `SELECT description,selected_services=ARRAY['api'] FROM delivery_v2_projects WHERE id=$1`, mode).Scan(&description, &selected); e != nil {
+			if e := h.DB.QueryRowContext(ctx, `SELECT description,selected_services=ARRAY['api'] FROM delivery_projects WHERE id=$1`, mode).Scan(&description, &selected); e != nil {
 				t.Fatal(e)
 			}
 			writes := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update") - before
@@ -152,7 +152,7 @@ func TestProjectVersionIdentityPostgres(t *testing.T) {
 			resp := h.DoRaw(http.MethodPost, base, body, nil)
 			defer resp.Body.Close()
 			var count int
-			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_v2_projects WHERE environment_id=$1 AND name=$2`, h.EnvID, body["name"]).Scan(&count); err != nil {
+			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_projects WHERE environment_id=$1 AND name=$2`, h.EnvID, body["name"]).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if resp.StatusCode != 422 || count != 0 || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.create") != before {
@@ -166,7 +166,7 @@ func TestProjectVersionIdentityPostgres(t *testing.T) {
 		if project.Product != "orders" || project.TargetVersionID != tc.target || project.TargetVersion != tc.ver {
 			t.Fatal("missing product or version")
 		}
-		planExec(t, h.DB, `UPDATE delivery_v2_projects SET product='different' WHERE id=$1`, project.ID)
+		planExec(t, h.DB, `UPDATE delivery_projects SET product='different' WHERE id=$1`, project.ID)
 		resp := h.DoRaw(http.MethodPost, base+"/"+project.ID+"/plan", map[string]any{}, nil)
 		resp.Body.Close()
 		if resp.StatusCode != 409 {
@@ -217,7 +217,7 @@ func projectAcrossUpdate(t *testing.T, h *sampleproduct.ClusterHarness, id, upda
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err = writer.ExecContext(ctx, "LOCK TABLE delivery_v2_plan_items IN ACCESS EXCLUSIVE MODE; "+update); err != nil {
+	if _, err = writer.ExecContext(ctx, "LOCK TABLE delivery_plan_items IN ACCESS EXCLUSIVE MODE; "+update); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -227,7 +227,7 @@ func projectAcrossUpdate(t *testing.T, h *sampleproduct.ClusterHarness, id, upda
 	read := func() result { p, err := h.Server.Workflows.GetProject(ctx, h.EnvID, id); return result{p, err} }
 	first := make(chan result, 1)
 	go func() { first <- read() }()
-	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_plan_items", 12*time.Second)
+	waitForLockWaiterOnTable(t, h.DB, "delivery_plan_items", 12*time.Second)
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -252,10 +252,10 @@ func TestDeliveryProjectPrecheckSnapshotPostgres(t *testing.T) {
 
 func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_digest='old' WHERE id='p';
-    UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='i'`)
-	before, after := projectAcrossUpdate(t, h, "p", `UPDATE delivery_v2_projects SET status='planned',execution_run_id='',plan_digest='new' WHERE id='p';
-        UPDATE delivery_v2_plan_items SET execution_status='pending',execution_id='',execution_step_id='' WHERE id='i'`)
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='failed',plan_digest='old' WHERE id='p';
+    UPDATE delivery_plan_items SET execution_status='failed' WHERE id='i'`)
+	before, after := projectAcrossUpdate(t, h, "p", `UPDATE delivery_projects SET status='planned',execution_run_id='',plan_digest='new' WHERE id='p';
+        UPDATE delivery_plan_items SET execution_status='pending',execution_id='',execution_step_id='' WHERE id='i'`)
 	check := func(p workflow.Project, digest, status, item, run string) {
 		t.Helper()
 		if len(p.PlanItems) != 1 {
@@ -278,9 +278,9 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	}
 	seed := func(t *testing.T, id string) {
 		t.Helper()
-		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
+		planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
  VALUES($1,$2,$1,'sample','upgrade','running','deploy_run',true)`, id, h.EnvID)
-		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,from_version,to_version,to_version_id,artifact_digest,execution_status)
+		planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,from_version,to_version,to_version_id,artifact_digest,execution_status)
  VALUES($1,$1,$2,'svc',$1,'remove','v1','v1','one','digest','pending_manual_confirm')`, id, h.EnvID)
 		planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id,artifact_digest)
  VALUES($2,'svc',$1,'sample','v1','one','digest')`, id, h.EnvID)
@@ -292,8 +292,8 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 		if err := h.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,i.execution_status,
  (SELECT count(*) FROM delivery_live_inventory WHERE environment_id=$2 AND target_key=$1),
  (SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$2 AND target_key=$1 AND source_kind='delivery_remove'),
- (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$2 AND project_id=$1 AND event_type='item.removed_confirmed')
- FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON p.id=i.project_id WHERE p.id=$1 AND p.environment_id=$2`, id, h.EnvID).Scan(&state, &step, &item, &live, &archive, &events); err != nil {
+ (SELECT count(*) FROM delivery_events WHERE environment_id=$2 AND project_id=$1 AND event_type='item.removed_confirmed')
+ FROM delivery_projects p JOIN delivery_plan_items i ON p.id=i.project_id WHERE p.id=$1 AND p.environment_id=$2`, id, h.EnvID).Scan(&state, &step, &item, &live, &archive, &events); err != nil {
 			t.Fatal(err)
 		}
 		var audit int
@@ -310,8 +310,8 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ op, table string }{
-		{"UPDATE", "delivery_v2_plan_items"}, {"INSERT", "delivery_live_inventory_events"}, {"DELETE", "delivery_live_inventory"},
-		{"UPDATE", "delivery_v2_projects"}, {"INSERT", "delivery_v2_events"}, {"INSERT", "audit_env_events"},
+		{"UPDATE", "delivery_plan_items"}, {"INSERT", "delivery_live_inventory_events"}, {"DELETE", "delivery_live_inventory"},
+		{"UPDATE", "delivery_projects"}, {"INSERT", "delivery_events"}, {"INSERT", "audit_env_events"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			seed(t, tc.table)
@@ -323,8 +323,8 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ name, query string }{
-		{"waived", "UPDATE delivery_v2_plan_items SET waived=true WHERE id=$1"},
-		{"container", "UPDATE delivery_v2_plan_items SET target_kind='container' WHERE id=$1"},
+		{"waived", "UPDATE delivery_plan_items SET waived=true WHERE id=$1"},
+		{"container", "UPDATE delivery_plan_items SET target_kind='container' WHERE id=$1"},
 		{"moved", "UPDATE delivery_live_inventory SET version_id='replacement' WHERE target_key=$1"},
 		{"replaced", "UPDATE delivery_live_inventory SET artifact_digest='changed' WHERE target_key=$1"},
 	} {
@@ -378,7 +378,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	t.Run("stale confirmation", func(t *testing.T) {
 		const id = "manual"
 		seed(t, id)
-		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=2 WHERE id=$1", id)
+		planExec(t, h.DB, "UPDATE delivery_plan_items SET attempt_count=2 WHERE id=$1", id)
 		path := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + id + "/actions/confirm-removed"
 		for field, value := range map[string]any{"stepKey": "verify", "expectedExecutionRunId": "old", "expectedVerifyRunId": "old", "expectedAttemptCount": 0} {
 			resp := h.DoRaw(http.MethodPost, path, map[string]any{"planItemId": id, field: value}, nil)
@@ -414,9 +414,9 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 	ctx, svc := t.Context(), h.Server.Workflows
 	seed := func(t *testing.T, id, execution, check string) {
 		t.Helper()
-		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+		planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES($1,$2,$1,'sample','deploy','failed','deploy_run')`, id, h.EnvID)
-		planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
+		planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_status,check_status)
  VALUES($1,$1,$2,'svc','node','install',$3,$4)`, id, h.EnvID, execution, check)
 	}
 	apply := func(id, mode, reason string) error {
@@ -429,10 +429,10 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 		var reason string
 		var waivers, events, audits int
 		if err := h.DB.QueryRowContext(ctx, `SELECT waived,waive_reason,
- (SELECT count(*) FROM delivery_v2_step_waivers WHERE project_id=$1 AND environment_id=$2 AND plan_item_id=$1),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND environment_id=$2 AND event_type='item.'||$3),
+ (SELECT count(*) FROM delivery_step_waivers WHERE project_id=$1 AND environment_id=$2 AND plan_item_id=$1),
+ (SELECT count(*) FROM delivery_events WHERE project_id=$1 AND environment_id=$2 AND event_type='item.'||$3),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$2 AND resource_id=$1 AND action='delivery.item.'||$3)
- FROM delivery_v2_plan_items WHERE id=$1`, id, h.EnvID, mode).Scan(&waived, &reason, &waivers, &events, &audits); err != nil {
+ FROM delivery_plan_items WHERE id=$1`, id, h.EnvID, mode).Scan(&waived, &reason, &waivers, &events, &audits); err != nil {
 			t.Fatal(err)
 		}
 		want, wantReason := 0, ""
@@ -445,7 +445,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 	}
 	for _, mode := range []string{"skip", "waive"} {
 		for _, tc := range []struct{ op, table string }{
-			{"UPDATE", "delivery_v2_plan_items"}, {"INSERT", "delivery_v2_step_waivers"}, {"INSERT", "delivery_v2_events"}, {"INSERT", "audit_env_events"},
+			{"UPDATE", "delivery_plan_items"}, {"INSERT", "delivery_step_waivers"}, {"INSERT", "delivery_events"}, {"INSERT", "audit_env_events"},
 		} {
 			id := mode + tc.table
 			t.Run(id, func(t *testing.T) {
@@ -484,7 +484,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 					}
 					read(t, id, mode, false)
 				}
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=2 WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET attempt_count=2 WHERE id=$1", id)
 				body := map[string]any{"planItemId": id, "reason": "首次说明", "stepKey": "deploy_run", "expectedExecutionRunId": "", "expectedVerifyRunId": ""}
 				for _, old := range []int{0, 1} {
 					body["expectedAttemptCount"] = old
@@ -512,7 +512,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 func addOtherProject(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	testkit.AddEnvironment(t, h.DB, "other")
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES ('other-p','other','test','sample','deploy','planned')`)
 }
 
@@ -522,12 +522,12 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	ctx, svc := t.Context(), h.Server.Workflows
 	// Store the chain in reverse order. A second target of the same service
 	// must carry the same warning, but only one service name is returned.
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES('p',$1,'test','sample','deploy','planned','plan')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
  SELECT 'item-'||n,'p',$1,240-n,'svc-'||n,'node-'||n,'install',ARRAY['svc-'||(n-1)],'原提示'
  FROM generate_series(0,240)n`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
  VALUES('dup','p',$1,241,'svc-1','node-x','install',ARRAY['svc-0'],''),
  ('other','p',$1,242,'isolated','node','install','{}',''),
  ('foreign','other-p','other',243,'foreign','node','install',ARRAY['svc-0'],'')`, h.EnvID)
@@ -536,15 +536,15 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `CREATE FUNCTION omit_dependent() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF NEW.id='item-200' THEN RETURN NULL; END IF; RETURN NEW; END $$;
- CREATE TRIGGER omit_dependent BEFORE UPDATE ON delivery_v2_plan_items FOR EACH ROW EXECUTE FUNCTION omit_dependent()`)
+ CREATE TRIGGER omit_dependent BEFORE UPDATE ON delivery_plan_items FOR EACH ROW EXECUTE FUNCTION omit_dependent()`)
 	if _, err := apply(); err == nil {
 		t.Fatal("accepted a missing dependency warning")
 	}
 	var changed int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items WHERE waived OR reason LIKE '%依赖%'`).Scan(&changed); err != nil || changed != 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_plan_items WHERE waived OR reason LIKE '%依赖%'`).Scan(&changed); err != nil || changed != 0 {
 		t.Fatalf("changed=%d err=%v", changed, err)
 	}
-	planExec(t, h.DB, "DROP TRIGGER omit_dependent ON delivery_v2_plan_items")
+	planExec(t, h.DB, "DROP TRIGGER omit_dependent ON delivery_plan_items")
 	trackReceiptWrites(t, h.DB)
 	project, err := apply()
 	if err != nil {
@@ -559,12 +559,12 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	}
 	var ok bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*)=240 FROM delivery_v2_plan_items WHERE reason='原提示；依赖的服务已跳过（svc-0）') AND
- (SELECT reason='依赖的服务已跳过（svc-0）' FROM delivery_v2_plan_items WHERE id='dup') AND
- (SELECT bool_and(reason='') FROM delivery_v2_plan_items WHERE id IN ('other','foreign')) AND
- (SELECT sum(n)=242 AND count(*)<=2 FROM receipt_writes WHERE name='delivery_v2_plan_items') AND
+ (SELECT count(*)=240 FROM delivery_plan_items WHERE reason='原提示；依赖的服务已跳过（svc-0）') AND
+ (SELECT reason='依赖的服务已跳过（svc-0）' FROM delivery_plan_items WHERE id='dup') AND
+ (SELECT bool_and(reason='') FROM delivery_plan_items WHERE id IN ('other','foreign')) AND
+ (SELECT sum(n)=242 AND count(*)<=2 FROM receipt_writes WHERE name='delivery_plan_items') AND
  (SELECT count(*)=1 AND bool_and(jsonb_array_length(payload->'affectedDownstreamServices')=240)
- FROM delivery_v2_events WHERE event_type='item.skip' AND project_id='p')`).Scan(&ok); err != nil || !ok {
+ FROM delivery_events WHERE event_type='item.skip' AND project_id='p')`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("warnings, write count or event mismatch: ok=%t err=%v", ok, err)
 	}
 }
@@ -573,7 +573,7 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), h.Server.Workflows
 	id, path := readyAcceptance(t, h, "跳过状态")
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',current_step='deploy_run' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_projects SET scenario='deploy',current_step='deploy_run' WHERE id=$1", id)
 	for _, tc := range []struct {
 		project, status string
 		waived, want    bool
@@ -595,8 +595,8 @@ func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 		{"failed", "unconfirmed", false, false},
 	} {
 		t.Run(tc.project+"/"+tc.status, func(t *testing.T) {
-			planExec(t, h.DB, "UPDATE delivery_v2_projects SET status=$2 WHERE id=$1", id, tc.project)
-			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status=$2,waived=$3,check_status='pending' WHERE id=$1", id, tc.status, tc.waived)
+			planExec(t, h.DB, "UPDATE delivery_projects SET status=$2 WHERE id=$1", id, tc.project)
+			planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install',execution_status=$2,waived=$3,check_status='pending' WHERE id=$1", id, tc.status, tc.waived)
 			p, err := svc.GetProject(ctx, h.EnvID, id)
 			if err != nil {
 				t.Fatal(err)
@@ -707,17 +707,17 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	planExec(t, h.DB, `CREATE FUNCTION omit_plan_row() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RETURN NULL; END $$`)
 	for _, tc := range []struct{ name, trigger, table string }{
-		{"item", "INSERT ON delivery_v2_plan_items FOR EACH ROW WHEN (NEW.seq=2)", "delivery_v2_plan_items"},
-		{"project", "UPDATE OF plan_digest ON delivery_v2_projects FOR EACH ROW", "delivery_v2_projects"},
-		{"deletion", "DELETE ON delivery_v2_plan_items FOR EACH ROW WHEN (OLD.target_key='obsolete')", "delivery_v2_plan_items"},
+		{"item", "INSERT ON delivery_plan_items FOR EACH ROW WHEN (NEW.seq=2)", "delivery_plan_items"},
+		{"project", "UPDATE OF plan_digest ON delivery_projects FOR EACH ROW", "delivery_projects"},
+		{"deletion", "DELETE ON delivery_plan_items FOR EACH ROW WHEN (OLD.target_key='obsolete')", "delivery_plan_items"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "deletion" {
 				// A missing delete must be detected even when there is no
 				// unique-key conflict with the replacement items.
-				planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,environment_id,project_id,seq,service_name,target_key,action)
+				planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,environment_id,project_id,seq,service_name,target_key,action)
  VALUES('obsolete',$1,$2,99,'old','obsolete','skip')`, h.EnvID, f.project.ID)
-				defer planExec(t, h.DB, "DELETE FROM delivery_v2_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
+				defer planExec(t, h.DB, "DELETE FROM delivery_plan_items WHERE project_id=$1 AND id='obsolete'", f.project.ID)
 			}
 			planExec(t, h.DB, "CREATE TRIGGER omit_plan BEFORE "+tc.trigger+" EXECUTE FUNCTION omit_plan_row()")
 			defer planExec(t, h.DB, "DROP TRIGGER omit_plan ON "+tc.table)
@@ -731,7 +731,7 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	planExec(t, h.DB, `CREATE TABLE plan_statement_count(n int);
  CREATE FUNCTION count_plan_writes() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO plan_statement_count VALUES(1); RETURN NULL; END $$;
- CREATE TRIGGER count_plan AFTER INSERT ON delivery_v2_plan_items FOR EACH STATEMENT EXECUTE FUNCTION count_plan_writes()`)
+ CREATE TRIGGER count_plan AFTER INSERT ON delivery_plan_items FOR EACH STATEMENT EXECUTE FUNCTION count_plan_writes()`)
 	for i := range 2 {
 		var saved workflow.DeliveryPlan
 		h.API("POST", f.path+"/plan", map[string]any{}, 200, &saved)
@@ -757,15 +757,15 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	svc := h.Server.Workflows
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_digest='old' WHERE id='p'")
+	planExec(t, h.DB, "UPDATE delivery_projects SET plan_digest='old' WHERE id='p'")
 	writer, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `LOCK TABLE delivery_v2_plan_items IN ACCESS EXCLUSIVE MODE;
- UPDATE delivery_v2_projects SET plan_digest='new',plan_frozen=true WHERE id='p';
- UPDATE delivery_v2_plan_items SET service_name='replacement' WHERE id='i'`); err != nil {
+	if _, err := writer.ExecContext(ctx, `LOCK TABLE delivery_plan_items IN ACCESS EXCLUSIVE MODE;
+ UPDATE delivery_projects SET plan_digest='new',plan_frozen=true WHERE id='p';
+ UPDATE delivery_plan_items SET service_name='replacement' WHERE id='i'`); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -777,7 +777,7 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 		p, err := svc.GetPlan(ctx, h.EnvID, "p")
 		done <- result{p, err}
 	}()
-	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_plan_items", 8*time.Second)
+	waitForLockWaiterOnTable(t, h.DB, "delivery_plan_items", 8*time.Second)
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +808,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
  VALUES ('readiness','sample','1.0.0','fixture'), ('another','other','1.0','fixture')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required,default_value)
  VALUES ('count','readiness','COUNT','int',true,'2'),('optional','readiness','REGION','string',false,'')`)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='precheck',
+	planExec(t, h.DB, `UPDATE delivery_projects SET scenario='deploy',status='planned',current_step='precheck',
  target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
 	h.DB.SetMaxOpenConns(1)
 	check := func(valid bool) {
@@ -831,7 +831,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET sensitive=true,value_text='sealed:invalid!' WHERE id='invalid'`)
 	check(false)
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET sensitive=false,value_text='8' WHERE id='invalid'`)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='another' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET target_version_id='another' WHERE id=$1`, id)
 	check(false)
 	// The actual planning form still asks for suggestions.
 	if _, err := svc.SiteService.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "sample", VersionID: "readiness"}); err != nil {
@@ -847,7 +847,7 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 	seed := func(t *testing.T) (string, string) {
 		t.Helper()
 		id, path := prepareVerification(t, h, t.Name(), false)
-		planExec(t, h.DB, `UPDATE delivery_v2_projects SET current_step='execute', selected_services=ARRAY['web','worker'], force_reinstall_services=ARRAY['web'] WHERE id=$1`, id)
+		planExec(t, h.DB, `UPDATE delivery_projects SET current_step='execute', selected_services=ARRAY['web','worker'], force_reinstall_services=ARRAY['web'] WHERE id=$1`, id)
 		return id, strings.TrimSuffix(path, "/actions/verify")
 	}
 	selection := map[string]any{"selectedServices": []string{"worker"}}
@@ -889,7 +889,7 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 				}
 			}
 			var events int
-			if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='plan.invalidated'
+			if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type='plan.invalidated'
  AND step_key='scene_confirm' AND status='draft' AND payload->>'previousPlanDigest'=$2`, id, prior.PlanDigest).Scan(&events); err != nil || events != 1 {
 				t.Fatalf("plan invalidation events=%d err=%v", events, err)
 			}
@@ -913,10 +913,10 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 			}
 		}
 	})
-	for _, table := range []string{"delivery_v2_plan_items", "delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
+	for _, table := range []string{"delivery_plan_items", "delivery_projects", "delivery_events", "audit_env_events"} {
 		t.Run(table, func(t *testing.T) {
 			_, path := seed(t)
-			op := map[string]string{"delivery_v2_plan_items": "DELETE", "delivery_v2_projects": "UPDATE", "delivery_v2_events": "INSERT", "audit_env_events": "INSERT"}[table]
+			op := map[string]string{"delivery_plan_items": "DELETE", "delivery_projects": "UPDATE", "delivery_events": "INSERT", "audit_env_events": "INSERT"}[table]
 			before := planState(t, h)
 			defer testkit.SkipWrite(t, h.DB, op, table)()
 			resp := h.DoRaw("PATCH", path, selection, nil)
@@ -931,13 +931,13 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 			id, path := seed(t)
 			switch mode {
 			case "retained":
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install',execution_status='succeeded' WHERE project_id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET action='install',execution_status='succeeded' WHERE project_id=$1", id)
 			case "attempted":
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET attempt_count=1 WHERE project_id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET attempt_count=1 WHERE project_id=$1", id)
 			case "bound":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id='prior' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET param_snapshot_id='prior' WHERE id=$1", id)
 			default:
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status=$2 WHERE id=$1", id, mode)
+				planExec(t, h.DB, "UPDATE delivery_projects SET status=$2 WHERE id=$1", id, mode)
 			}
 			before := planState(t, h)
 			resp := h.DoRaw("PATCH", path, selection, nil)
@@ -1170,14 +1170,14 @@ func TestProjectUpgradeSourcePostgres(t *testing.T) {
 
 func TestProjectStoredScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES('scope',$1,'scope','sample','deploy','draft','site_plan_params')`, h.EnvID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action)
  VALUES('item','scope',$1,'api','node','install')`, h.EnvID)
 	for _, field := range []string{"selected_services", "force_reinstall_services", "depends_on", "diff_categories"} {
-		table := "delivery_v2_projects"
+		table := "delivery_projects"
 		if field == "depends_on" || field == "diff_categories" {
-			table = "delivery_v2_plan_items"
+			table = "delivery_plan_items"
 		}
 		for _, bad := range []string{"null", `["api",false]`, "{api,NULL}", "{{api},{worker}}"} {
 			if _, err := h.DB.ExecContext(t.Context(), "UPDATE "+table+" SET "+field+"=$1 WHERE environment_id=$2", bad, h.EnvID); err == nil {
@@ -1186,11 +1186,11 @@ func TestProjectStoredScopePostgres(t *testing.T) {
 		}
 	}
 	for _, value := range []string{"null", "[]", `{"cpu":false}`, `{"memory":null}`} {
-		if _, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_v2_plan_items SET spec=$1 WHERE id='item'", value); err == nil {
+		if _, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_plan_items SET spec=$1 WHERE id='item'", value); err == nil {
 			t.Errorf("accepted malformed resource spec %s", value)
 		}
 	}
-	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_v2_projects SET selected_services=ARRAY['api'],force_reinstall_services=ARRAY['worker'] WHERE id='scope'`); err == nil {
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_projects SET selected_services=ARRAY['api'],force_reinstall_services=ARRAY['worker'] WHERE id='scope'`); err == nil {
 		t.Fatal("reinstall outside the saved selection accepted")
 	}
 }

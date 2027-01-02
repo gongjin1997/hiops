@@ -17,10 +17,10 @@ func TestDeliveryActionInputPostgres(t *testing.T) {
 		t.Helper()
 		var raw string
 		if err := h.DB.QueryRowContext(t.Context(), `SELECT jsonb_build_array(to_jsonb(p),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id),
+ (SELECT count(*) FROM delivery_events WHERE project_id=p.id),
  (SELECT count(*) FROM audit_env_events WHERE resource_id=p.id),
- (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=p.id))::text
- FROM delivery_v2_projects p WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&raw); err != nil {
+ (SELECT count(*) FROM delivery_plan_items WHERE project_id=p.id))::text
+ FROM delivery_projects p WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		return raw

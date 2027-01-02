@@ -72,7 +72,7 @@ func projectSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) 
 		sum.add(&it, n)
 		return nil
 	}, `SELECT action,execution_status,check_status,waived,count(*)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
+ FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2
  GROUP BY action,execution_status,check_status,waived`, envID, projectID)
 	return sum, err
 }

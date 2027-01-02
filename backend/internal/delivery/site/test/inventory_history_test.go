@@ -210,7 +210,7 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	exec(`INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('v','shop','1.0','digest');
  INSERT INTO delivery_version_services(id,version_id,service_name,app) VALUES('svc','v','api','store'),('db','v','database','sql'),('sync','v','sync','store')`)
 	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES('delivered',$1,'delivery_plan','project','succeeded')`, h.EnvID)
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES('project',$1,'shop test','shop','deploy','accepted','delivered')`, h.EnvID)
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id) VALUES('project',$1,'shop test','shop','deploy','accepted','delivered')`, h.EnvID)
 	exec(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json)
  VALUES('report','project',$1,'shop','deploy','test','{}')`, h.EnvID)
 	entry := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKey: "app-01", Product: "shop", Version: "1.0", VersionID: "v", LastExecutionID: "delivered"}

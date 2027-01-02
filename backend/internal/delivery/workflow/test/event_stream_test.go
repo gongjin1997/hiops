@@ -31,13 +31,13 @@ func TestDeliveryEventCatchupPostgres(t *testing.T) {
 	}
 
 	var initial int64
-	if err := h.DB.QueryRowContext(t.Context(), "SELECT max(seq) FROM delivery_v2_events WHERE project_id=$1", p.ID).Scan(&initial); err != nil {
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT max(seq) FROM delivery_events WHERE project_id=$1", p.ID).Scan(&initial); err != nil {
 		t.Fatal(err)
 	}
-	planExec(t, h.DB, `INSERT INTO delivery_v2_events(seq,project_id,environment_id,event_type)
+	planExec(t, h.DB, `INSERT INTO delivery_events(seq,project_id,environment_id,event_type)
  SELECT $1::bigint+2*i,$2,$3,'item.updated' FROM generate_series(1,205) i`, initial, p.ID, h.EnvID)
 	addOtherProject(t, h)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_events(seq,project_id,environment_id,event_type)
+	planExec(t, h.DB, `INSERT INTO delivery_events(seq,project_id,environment_id,event_type)
  VALUES($1,'other-p','other','foreign')`, initial+411)
 	at := func(i int) string { return strconv.FormatInt(initial+int64(2*i), 10) }
 	for _, tc := range []struct {
@@ -52,7 +52,7 @@ func TestDeliveryEventCatchupPostgres(t *testing.T) {
 		{"current", "abandoned", "", at(205), 205, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			planExec(t, h.DB, "UPDATE delivery_v2_projects SET status=$2 WHERE id=$1", p.ID, tc.status)
+			planExec(t, h.DB, "UPDATE delivery_projects SET status=$2 WHERE id=$1", p.ID, tc.status)
 			headers := map[string]string{}
 			if tc.last != "" {
 				headers["Last-Event-ID"] = tc.last

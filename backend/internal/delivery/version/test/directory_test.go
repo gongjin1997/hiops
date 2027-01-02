@@ -122,7 +122,7 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	if err := h.DB.QueryRow("SELECT manifest_json FROM delivery_product_versions WHERE id=$1", pv.ID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
-	var m version.ManifestV2
+	var m version.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil || m.FormatVersion != 2 || len(m.Artifactory) != 3 || len(m.Services) != 4 || m.Services[0].Name != "agent" || m.Services[1].Name != "api" {
 		t.Fatalf("unexpected generated manifest: %v %s", err, raw)
 	}
@@ -248,7 +248,7 @@ func TestDirectoryDetectsChangedArtifactPostgres(t *testing.T) {
 			return os.WriteFile(filepath.Join(root, a.Path), []byte("change"), 0600)
 		},
 	})
-	if _, err := svc.ImportManifestV2(t.Context(), version.ImportRequest{SourcePath: directoryPath}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "摘要") {
+	if _, err := svc.ImportManifest(t.Context(), version.ImportRequest{SourcePath: directoryPath}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "摘要") {
 		t.Fatalf("changed artifact: %v", err)
 	}
 	var count int

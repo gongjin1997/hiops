@@ -173,7 +173,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		}
 		product, targetVer = pv.Product, pv.Version
 	}
-	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_projects(
+	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_projects(
  id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
@@ -266,7 +266,7 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		}
 		proj.Status, proj.PlanDigest, proj.planningDigest = StatusDraft, "", ""
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET description=$3, selected_services=$4, force_reinstall_services=$5,
      status=$6,current_step=$7,plan_digest=$8,planning_digest=$9,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND plan_frozen=false`,
@@ -307,7 +307,7 @@ func (s *Service) projectOverview(ctx context.Context, env string) (DeliveryProj
 		return nil
 	}, `SELECT `+projectListColumns+`, count(*) OVER (),
  count(*) FILTER (WHERE status IN ($2,$3)) OVER (), count(*) FILTER (WHERE status=$4) OVER ()
- FROM delivery_v2_projects WHERE environment_id=$1
+ FROM delivery_projects WHERE environment_id=$1
  ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 8`, env, StatusRunning, StatusVerifying, StatusStopped)
 	view.Items = items
 	return view, err
@@ -340,7 +340,7 @@ func (p Project) canAbandon() bool {
 }
 
 func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
-	filter := ` FROM delivery_v2_projects p
+	filter := ` FROM delivery_projects p
  WHERE environment_id=$1 AND ($2='' OR scenario=$2)
  AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($5,$6)))
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
@@ -447,7 +447,7 @@ func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, 
 	}
 	var reason sql.NullString
 	if proj.Status == StatusStopped {
-		err = tx.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
+		err = tx.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_events
  WHERE environment_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return EvalContext{}, err
@@ -482,7 +482,7 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	err = q.QueryRowContext(ctx, `SELECT `+projectClosureColumns+`,
  CASE WHEN $3 THEN ARRAY(SELECT item_id FROM delivery_pending_removals m
  WHERE m.environment_id=p.environment_id AND m.project_id=p.id) ELSE '{}'::text[] END
- FROM delivery_v2_projects p WHERE p.id=$1 AND p.environment_id=$2`,
+ FROM delivery_projects p WHERE p.id=$1 AND p.environment_id=$2`,
 		proj.ID, proj.EnvID, slices.ContainsFunc(items, PlanItem.pendingRemoval)).Scan(&report, &deployment, &verification, &removals)
 	if err != nil {
 		return err
@@ -568,7 +568,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 
 	var it PlanItem
 	if err := tx.QueryRowContext(ctx, `SELECT service_name, target_key, action, execution_status, attempt_count, script_name, target_kind, waived
- FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 AND environment_id=$3 FOR UPDATE`, planItemID, projectID, envID).Scan(
+ FROM delivery_plan_items WHERE id=$1 AND project_id=$2 AND environment_id=$3 FOR UPDATE`, planItemID, projectID, envID).Scan(
 		&it.ServiceName, &it.TargetKey, &it.Action, &it.ExecutionStatus, &it.AttemptCount,
 		&it.ScriptName, &it.TargetKind, &it.Waived,
 	); err != nil {
@@ -602,7 +602,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 		return Project{}, err
 	}
 	svcName, targetKey := it.ServiceName, it.TargetKey
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_plan_items
  SET execution_status='succeeded', check_status='skipped', reason='已人工确认下线', waive_reason=$3, waived_by=$4, waived_at=now(), finished_at=now()
  WHERE id=$1 AND project_id=$2 AND environment_id=$5 AND execution_status=$6`, planItemID, projectID, reason, actorID, envID, ExecStatusPendingManualConfirm); err != nil {
 		return Project{}, err
@@ -624,7 +624,7 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	}
 	if summary.deploymentComplete() {
 		status, step := summary.afterDeployment()
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step=$5,updated_at=now()
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects SET status=$3,current_step=$5,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status=$4`, envID, projectID, status, proj.Status, step); err != nil {
 			return Project{}, err
 		}
@@ -672,7 +672,7 @@ func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, r
 	if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 		return Project{}, err
 	}
-	abandoned, err := scanProjectRow(tx.QueryRowContext(ctx, `UPDATE delivery_v2_projects
+	abandoned, err := scanProjectRow(tx.QueryRowContext(ctx, `UPDATE delivery_projects
  SET status=$3, finished_at=now(), updated_at=now() WHERE environment_id=$1 AND id=$2 RETURNING `+projectColumns,
 		envID, projectID, StatusAbandoned))
 	if err != nil || abandoned.Status != StatusAbandoned {
@@ -809,7 +809,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 
 	// Concurrent accepts have already returned the original report under
 	// the row lock above. A missing write here is a failure, not a replay.
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, current_step='accept', finished_at=$4, updated_at=$4
  WHERE environment_id=$1 AND id=$2 AND status <> 'accepted'`, envID, proj.ID, StatusAccepted, acceptedAt); err != nil {
 		return AcceptanceReport{}, planWriteError()
@@ -847,7 +847,7 @@ func (s *Service) projectEvents(ctx context.Context, envID, projectID string, af
 	return store.Rows(ctx, s.DB, func(row *sql.Rows, ev *ProjectEvent) error {
 		return row.Scan(&ev.Seq, &ev.ProjectID, &ev.EnvID, &ev.EventType, &ev.StepKey, &ev.Status, &ev.Message, &ev.Payload, &ev.ActorID, &ev.CreatedAt)
 	}, `SELECT seq,project_id,environment_id,event_type,step_key,status,message,payload,actor_id,created_at
-FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
+FROM delivery_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
 }
 
 // The detail snapshot determines row buttons. Commands verify the same
@@ -924,7 +924,7 @@ var projectColumns = projectListColumns + `, selected_services, force_reinstall_
  plan_digest, planning_digest, plan_frozen, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
-var selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
+var selectProject = `SELECT ` + projectColumns + ` FROM delivery_projects WHERE environment_id=$1 AND id=$2`
 
 // 用户操作先锁定工程。锁定失败立即归还连接，成功后由调用方结束事务。
 func (s *Service) beginProjectWrite(ctx context.Context, envID, projectID string) (*sql.Tx, Project, error) {
@@ -1015,7 +1015,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
  manifest_revision_id, render_digest, artifact_ref, artifact_digest,
  port, replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, coalesce(param_snapshot_id,''), attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, manual_rollback, plan_warning, started_at, finished_at, plan_issue, rollback_timeout_seconds
-FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
+FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1029,7 +1029,7 @@ func loadWaiversWith(ctx context.Context, q queryRunner, envID, projectID string
 	return store.Rows(ctx, q, func(rows *sql.Rows, w *StepWaiver) error {
 		return rows.Scan(&w.ID, &w.ProjectID, &w.EnvID, &w.StepKey, &w.PlanItemID, &w.Reason, &w.ActorID, &w.ActorName, &w.CreatedAt)
 	}, `SELECT id, project_id, environment_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
-FROM delivery_v2_step_waivers WHERE project_id=$1 AND environment_id=$2 ORDER BY created_at,id`, projectID, envID)
+FROM delivery_step_waivers WHERE project_id=$1 AND environment_id=$2 ORDER BY created_at,id`, projectID, envID)
 }
 func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) error {
 	raw := []byte("{}")
@@ -1040,7 +1040,7 @@ func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envI
 			return err
 		}
 	}
-	return writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_events(project_id, environment_id, event_type, step_key, status, message, payload, actor_id)
+	return writePlanRows(ctx, tx, 1, `INSERT INTO delivery_events(project_id, environment_id, event_type, step_key, status, message, payload, actor_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
 }
 

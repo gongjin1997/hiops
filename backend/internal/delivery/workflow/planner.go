@@ -714,7 +714,7 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
 		known[key] = true
 		return nil
 	}, `SELECT DISTINCT i.service_name, i.target_key
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ FROM delivery_plan_items i JOIN delivery_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  WHERE i.environment_id=$1 AND p.product=$2
    AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
    AND i.action IN ('install','upgrade','rollback','scale_out')

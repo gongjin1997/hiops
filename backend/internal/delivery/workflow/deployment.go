@@ -201,7 +201,7 @@ func bindAttemptTx(ctx context.Context, tx *sql.Tx, p Project, runID string, ite
 	for i := range items {
 		ids[i], steps[i], checks[i] = items[i].ID, items[i].ExecutionStepID, items[i].CheckStatus
 	}
-	return writePlanRows(ctx, tx, len(items), `UPDATE delivery_v2_plan_items AS item
+	return writePlanRows(ctx, tx, len(items), `UPDATE delivery_plan_items AS item
  SET execution_id=$3, execution_step_id=link.step_id, param_snapshot_id=$8, execution_status='pending',
      check_status=link.check_state, check_details='{}', duration_ms=0,
      attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''

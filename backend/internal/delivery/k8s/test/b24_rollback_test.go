@@ -345,7 +345,7 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 	}
 	read(t, "managed", "ready", "v3")
 	// The project still has the snapshot, but this instance no longer owns it.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET param_snapshot_id=NULL WHERE id='managed-proj'`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_plan_items SET param_snapshot_id=NULL WHERE id='managed-proj'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run(t, "managed", in, false); err == nil || !strings.Contains(err.Error(), "参数快照与本次执行的交付计划不一致") {

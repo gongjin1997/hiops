@@ -54,7 +54,7 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
 	svc := h.Server.Workflows
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status,waived)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status,waived)
  SELECT label,'p',$1,'svc',label,action,state,waived FROM (VALUES
  ('skip','skip','pending',false), ('missing','check','pending',false),
  ('ready','check','passed',false), ('waived','check','waived',true),
@@ -73,11 +73,11 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	var state, step string
 	var events, matched int
 	if err := tx.QueryRowContext(ctx, `SELECT status,current_step,
- (SELECT count(*) FROM delivery_v2_events WHERE project_id='p'),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='verify.completed'
+ (SELECT count(*) FROM delivery_events WHERE project_id='p'),
+ (SELECT count(*) FROM delivery_events WHERE project_id='p' AND event_type='verify.completed'
  AND payload->>'passed'='1' AND payload->>'failed'='1' AND payload->>'unconfigured'='1'
  AND payload->>'pending'='2' AND payload->>'skipped'='1' AND payload->>'waived'='1')
- FROM delivery_v2_projects WHERE id='p'`).Scan(&state, &step, &events, &matched); err != nil {
+ FROM delivery_projects WHERE id='p'`).Scan(&state, &step, &events, &matched); err != nil {
 		t.Fatal(err)
 	}
 	if state != workflow.StatusVerifyFailed || step != "verify" || events != 1 || matched != 1 {
@@ -85,8 +85,8 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	}
 	// A successful late receipt can finish the same verification. The old
 	// failed event is preserved and the new transition is emitted once.
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status='passed' WHERE id IN ('i','missing');
- UPDATE delivery_v2_plan_items SET check_status='waived' WHERE id='handled'`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_plan_items SET check_status='passed' WHERE id IN ('i','missing');
+ UPDATE delivery_plan_items SET check_status='waived' WHERE id='handled'`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -94,8 +94,8 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM delivery_v2_events WHERE project_id='p')
- FROM delivery_v2_projects WHERE id='p'`).Scan(&state, &events); err != nil || state != workflow.StatusPendingAcceptance || events != 2 {
+	if err := tx.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM delivery_events WHERE project_id='p')
+ FROM delivery_projects WHERE id='p'`).Scan(&state, &events); err != nil || state != workflow.StatusPendingAcceptance || events != 2 {
 		t.Fatalf("late receipts state=%s events=%d err=%v", state, events, err)
 	}
 }
@@ -103,8 +103,8 @@ func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verify_failed' WHERE id='p';
- UPDATE delivery_v2_plan_items SET action='install',execution_status='succeeded',check_status='waived',waived=true WHERE id='i'`)
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='verify_failed' WHERE id='p';
+ UPDATE delivery_plan_items SET action='install',execution_status='succeeded',check_status='waived',waived=true WHERE id='i'`)
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +117,9 @@ func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 	}
 	var intact bool
 	if err := tx.QueryRowContext(ctx, `SELECT check_status='waived' AND check_details='{"checks":[],"totalChecks":1}' AND waived
- AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
+ AND NOT EXISTS (SELECT FROM delivery_events WHERE project_id='p' AND event_type='item.updated')
  AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE service_name='svc' AND last_check_at IS NOT NULL)
- FROM delivery_v2_plan_items WHERE id='i'`).Scan(&intact); err != nil || !intact {
+ FROM delivery_plan_items WHERE id='i'`).Scan(&intact); err != nil || !intact {
 		t.Fatalf("late receipt replaced a check waiver: intact=%t err=%v", intact, err)
 	}
 }
@@ -143,9 +143,9 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items AS i
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_plan_items AS i
  SET check_status='passed',environment_id=p.environment_id,project_id=p.id
- FROM delivery_v2_projects p WHERE p.id=$1 AND i.id='i'`, tc.project); err != nil {
+ FROM delivery_projects p WHERE p.id=$1 AND i.id='i'`, tc.project); err != nil {
 				t.Fatal(err)
 			}
 			run.Status = tc.status
@@ -153,7 +153,7 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			var state string
-			if err := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id='p'`).Scan(&state); err != nil || state != tc.want {
+			if err := tx.QueryRowContext(ctx, `SELECT status FROM delivery_projects WHERE id='p'`).Scan(&state); err != nil || state != tc.want {
 				t.Fatalf("got %q want %q err=%v", state, tc.want, err)
 			}
 		})

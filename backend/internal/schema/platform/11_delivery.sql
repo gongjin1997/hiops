@@ -246,7 +246,7 @@ CREATE TABLE delivery_precheck_items (
 CREATE INDEX ON delivery_precheck_items (run_id, category, target_host);
 
 -- 交付工程。
-CREATE TABLE delivery_v2_projects (
+CREATE TABLE delivery_projects (
  id text PRIMARY KEY,
  environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL,
@@ -273,27 +273,27 @@ CREATE TABLE delivery_v2_projects (
  UNIQUE (environment_id, name),
  UNIQUE (environment_id, id)
 );
-CREATE INDEX ON delivery_v2_projects (environment_id, created_at DESC, id);
-CREATE INDEX ON delivery_v2_projects (product, target_version, created_at DESC);
+CREATE INDEX ON delivery_projects (environment_id, created_at DESC, id);
+CREATE INDEX ON delivery_projects (product, target_version, created_at DESC);
 
 -- 工程执行时定下来的参数，加密。
-CREATE TABLE delivery_v2_param_snapshots (
+CREATE TABLE delivery_param_snapshots (
  id text PRIMARY KEY,
- project_id text NOT NULL REFERENCES delivery_v2_projects ON DELETE CASCADE,
+ project_id text NOT NULL REFERENCES delivery_projects ON DELETE CASCADE,
  created_at timestamptz NOT NULL DEFAULT now(),
  digest text NOT NULL,
  values_enc text NOT NULL,
  redacted_json jsonb NOT NULL DEFAULT '[]',
  UNIQUE (project_id,id)
 );
-CREATE INDEX ON delivery_v2_param_snapshots (project_id, created_at DESC, id);
+CREATE INDEX ON delivery_param_snapshots (project_id, created_at DESC, id);
 
 -- 工程计划里的每一项。
-CREATE TABLE delivery_v2_plan_items (
+CREATE TABLE delivery_plan_items (
  id text PRIMARY KEY,
  project_id text NOT NULL,
  environment_id text NOT NULL,
- FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_projects (environment_id, id) ON DELETE CASCADE,
  seq integer NOT NULL DEFAULT 0,
  service_name text NOT NULL,
  target_key text NOT NULL,
@@ -319,7 +319,7 @@ CREATE TABLE delivery_v2_plan_items (
  execution_step_id text NOT NULL DEFAULT '',
  -- 只随本项下发更新，其他实例重试不改变已部署参数。
  param_snapshot_id text,
- FOREIGN KEY (project_id,param_snapshot_id) REFERENCES delivery_v2_param_snapshots(project_id,id),
+ FOREIGN KEY (project_id,param_snapshot_id) REFERENCES delivery_param_snapshots(project_id,id),
  attempt_count integer NOT NULL DEFAULT 0,
  waived boolean NOT NULL DEFAULT false,
  waive_reason text NOT NULL DEFAULT '',
@@ -342,15 +342,15 @@ CREATE TABLE delivery_v2_plan_items (
  rollback_timeout_seconds integer NOT NULL DEFAULT 0 CHECK (rollback_timeout_seconds BETWEEN 0 AND 86400),
  UNIQUE (project_id, service_name, target_key)
 );
-CREATE INDEX ON delivery_v2_plan_items (project_id, seq, id);
+CREATE INDEX ON delivery_plan_items (project_id, seq, id);
 -- 按同一实例上次成功交付的目标版本定位清单。只索引已有容器回执的成功计划项。
-CREATE INDEX ON delivery_v2_plan_items (environment_id, service_name, target_key, to_version_id, finished_at DESC NULLS LAST, id DESC)
+CREATE INDEX ON delivery_plan_items (environment_id, service_name, target_key, to_version_id, finished_at DESC NULLS LAST, id DESC)
  WHERE target_kind='container' AND execution_status IN ('succeeded','succeeded_with_warnings');
 
 -- 回滚按本工程的历史主机和清单检查。普通工程可共用同一版本的现场规划。
 CREATE VIEW delivery_precheck_scopes AS
  SELECT r.*, coalesce(p.id,'') AS rollback_project
- FROM delivery_precheck_runs r LEFT JOIN delivery_v2_projects p
+ FROM delivery_precheck_runs r LEFT JOIN delivery_projects p
    ON p.id=r.project_id AND p.environment_id=r.environment_id AND p.scenario='rollback';
 
 -- 空清单表示整版，只能由整版预检覆盖。
@@ -375,17 +375,17 @@ CREATE VIEW delivery_project_precheck_targets AS
  SELECT p.id AS project_id,p.environment_id,p.product,p.status,v.version_id,
         CASE WHEN p.scenario='rollback' THEN p.id ELSE '' END AS rollback_project,
         coalesce(plan.services,CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END) AS services
- FROM delivery_v2_projects p
+ FROM delivery_projects p
  CROSS JOIN LATERAL (
   SELECT p.target_version_id AS version_id WHERE p.target_version_id<>''
   UNION ALL
-  SELECT DISTINCT i.to_version_id FROM delivery_v2_plan_items i
+  SELECT DISTINCT i.to_version_id FROM delivery_plan_items i
   WHERE p.scenario='rollback' AND p.target_version_id='' AND i.project_id=p.id
     AND i.environment_id=p.environment_id AND i.action='rollback' AND i.to_version_id<>''
  ) v
  CROSS JOIN LATERAL (
   SELECT array_agg(DISTINCT i.service_name ORDER BY i.service_name) AS services
-  FROM delivery_v2_plan_items i WHERE i.project_id=p.id AND i.environment_id=p.environment_id
+  FROM delivery_plan_items i WHERE i.project_id=p.id AND i.environment_id=p.environment_id
     AND i.to_version_id=v.version_id AND i.action NOT IN ('skip','check')
  ) plan
  WHERE p.scenario<>'dialingTest';
@@ -404,11 +404,11 @@ CREATE VIEW delivery_precheck_projects AS
  );
 
 -- 步骤的豁免。
-CREATE TABLE delivery_v2_step_waivers (
+CREATE TABLE delivery_step_waivers (
  id text PRIMARY KEY,
  project_id text NOT NULL,
  environment_id text NOT NULL,
- FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_projects (environment_id, id) ON DELETE CASCADE,
  step_key text NOT NULL,
  plan_item_id text NOT NULL DEFAULT '',
  reason text NOT NULL,
@@ -416,14 +416,14 @@ CREATE TABLE delivery_v2_step_waivers (
  actor_name text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON delivery_v2_step_waivers (project_id, created_at);
+CREATE INDEX ON delivery_step_waivers (project_id, created_at);
 
 -- 工程过程的事件。
-CREATE TABLE delivery_v2_events (
+CREATE TABLE delivery_events (
  seq bigserial PRIMARY KEY,
  project_id text NOT NULL,
  environment_id text NOT NULL,
- FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_projects (environment_id, id) ON DELETE CASCADE,
  event_type text NOT NULL,
  step_key text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT '',
@@ -432,7 +432,7 @@ CREATE TABLE delivery_v2_events (
  actor_id text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON delivery_v2_events (project_id, seq);
+CREATE INDEX ON delivery_events (project_id, seq);
 
 -- 现网台账：每个目标上跑的是哪个版本。
 CREATE TABLE delivery_live_inventory (
@@ -466,8 +466,8 @@ CREATE INDEX ON delivery_live_inventory (environment_id, target_key);
 CREATE VIEW delivery_pending_removals AS
  SELECT p.environment_id,p.id AS project_id,p.name AS project_name,p.param_snapshot_id,p.updated_at,
         i.id AS item_id,i.service_name,i.target_key,i.started_at
- FROM delivery_v2_projects p
- JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ FROM delivery_projects p
+ JOIN delivery_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
  JOIN delivery_live_inventory live ON live.environment_id=p.environment_id AND live.product=p.product
    AND live.service_name=i.service_name AND live.target_key=i.target_key
  WHERE p.status NOT IN ('accepted','abandoned')
@@ -539,7 +539,7 @@ CREATE TABLE delivery_acceptance_reports (
  id text PRIMARY KEY,
  project_id text NOT NULL UNIQUE,
  environment_id text NOT NULL,
- FOREIGN KEY (environment_id, project_id) REFERENCES delivery_v2_projects (environment_id, id) ON DELETE CASCADE,
+ FOREIGN KEY (environment_id, project_id) REFERENCES delivery_projects (environment_id, id) ON DELETE CASCADE,
  product text NOT NULL,
  scenario text NOT NULL,
  version_id text NOT NULL DEFAULT '',

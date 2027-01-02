@@ -229,7 +229,7 @@ func (p *precheckPlan) applyRollbackTargets(ctx context.Context, tx *sql.Tx, env
 		}
 		actual[name] = t
 		return nil
-	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id,port FROM delivery_v2_plan_items
+	}, `SELECT service_name,target_kind,target_key,replicas,spec,manifest_revision_id,port FROM delivery_plan_items
  WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action='rollback' AND target_kind IN ('host','container','database')
  ORDER BY seq`, env, project, versionID)
 	if err != nil {

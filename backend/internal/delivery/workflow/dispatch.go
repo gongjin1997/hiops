@@ -221,7 +221,7 @@ func (s *Service) dispatchParamsTx(ctx context.Context, tx *sql.Tx, p Project, d
 	if d.command == "retry" {
 		var oldDigest string
 		if p.ParamSnapshotID != "" {
-			err = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2`, p.ParamSnapshotID, p.ID).Scan(&oldDigest)
+			err = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_param_snapshots WHERE id=$1 AND project_id=$2`, p.ParamSnapshotID, p.ID).Scan(&oldDigest)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return ParamSnapshot{}, paramsUnavailableError(err)
 			}
@@ -247,7 +247,7 @@ func (s *Service) submitDeploymentTx(ctx context.Context, tx *sql.Tx, p Project,
 	}
 	if len(manualRemoveIDs) > 0 {
 		targets = slices.DeleteFunc(slices.Clone(targets), func(it PlanItem) bool { return it.manualRemoval() })
-		if err := writePlanRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_plan_items
  SET execution_status=$4, reason=$5, check_status='pending', check_details='{}', duration_ms=0,
      started_at=NULL, finished_at=NULL, last_error=''
  WHERE environment_id=$1 AND project_id=$2 AND id=ANY($3)`,
@@ -294,7 +294,7 @@ func (s *Service) submitDeploymentTx(ctx context.Context, tx *sql.Tx, p Project,
 	if reuse {
 		writeError = retryUncertain(run.ID)
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3,plan_digest=$4,plan_frozen=true,current_step=$5,execution_run_id=$6,param_snapshot_id=$7,verify_run_id='',updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND execution_run_id=$8`, envID, projectID, status, p.PlanDigest, step, run.ID, p.ParamSnapshotID, p.ExecutionRunID); err != nil {
 		return Project{}, writeError

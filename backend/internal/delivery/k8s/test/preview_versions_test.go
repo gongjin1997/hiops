@@ -91,7 +91,7 @@ func catalogGET(t *testing.T, h *sampleproduct.ClusterHarness, path string, stat
 	if res.StatusCode != status {
 		t.Fatalf("catalog HTTP %d want %d", res.StatusCode, status)
 	}
-	for _, bad := range []string{"private-fixture", "content_sha256", "manifest_sha256", "values_enc", "redacted_json", "default_spec", "delivery_product_versions", "delivery_v2_", "delivery_k8s_", "cluster", "pq:"} {
+	for _, bad := range []string{"private-fixture", "content_sha256", "manifest_sha256", "values_enc", "redacted_json", "default_spec", "delivery_product_versions", "delivery_", "delivery_k8s_", "cluster", "pq:"} {
 		if bytes.Contains(raw, []byte(bad)) {
 			t.Fatal("unexpected internal data")
 		}

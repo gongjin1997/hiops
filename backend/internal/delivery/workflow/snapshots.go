@@ -76,7 +76,7 @@ func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Proje
 		}
 		read++
 		return nil
-	}, `SELECT id,values_enc,digest FROM delivery_v2_param_snapshots
+	}, `SELECT id,values_enc,digest FROM delivery_param_snapshots
  WHERE project_id=$1 AND id=ANY($2) ORDER BY id FOR SHARE`, proj.ID, ids)
 	if err != nil {
 		return nil, paramsUnavailableError(err)
@@ -127,7 +127,7 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
-	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_param_snapshots(
+	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_param_snapshots(
  id, project_id, created_at, digest, values_enc, redacted_json
 ) VALUES($1,$2,clock_timestamp(),$3,$4,$5)`,
 		snapID, proj.ID, digest, valuesEnc, redJSON,
@@ -176,7 +176,7 @@ func snapshotParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []Pla
 			}
 		}
 	}
-	query := `SELECT id,redacted_json FROM delivery_v2_param_snapshots
+	query := `SELECT id,redacted_json FROM delivery_param_snapshots
  WHERE project_id=$1 AND id=ANY($2) AND btrim(digest)<>'' ORDER BY created_at,id`
 	if lock {
 		query += " FOR SHARE"

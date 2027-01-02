@@ -20,7 +20,7 @@ import (
 )
 
 // TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres verifies P5-20 #4a:
-//   - ParseAndValidateManifestV2 and HTTP version import reject inline YAML (\n or apiVersion:) in containerManifest;
+//   - ParseAndValidateManifest and HTTP version import reject inline YAML (\n or apiVersion:) in containerManifest;
 //   - Only a site plan for the selected product and version may propose an update.
 //   - IgnoreProposal clears the pending precheck block while preserving the active revision.
 func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *testing.T) {
@@ -54,8 +54,8 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 
 	// Single-line apiVersion: string without newline MUST also be rejected.
 	rawSingleLine := []byte(`{"formatVersion":2,"product":"p520-4a-sl","version":"1.0.0","services":[{"name":"s1","tier":"M3","deployMode":"container","containerManifest":"apiVersion: v1"}]}`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(rawSingleLine, nil, false); err == nil {
-		t.Fatalf("P5-20 #4a: expected ParseAndValidateManifestV2 to reject single-line apiVersion: in containerManifest")
+	if _, _, _, err := version.ParseAndValidateManifest(rawSingleLine, nil, false); err == nil {
+		t.Fatalf("P5-20 #4a: expected ParseAndValidateManifest to reject single-line apiVersion: in containerManifest")
 	}
 
 	// Valid path-referenced product A (1.0.0 & 1.1.0) + separate product B sharing service name "shared-web".
@@ -376,7 +376,7 @@ spec:
 		t.Fatalf("P5-20 #4c: expected rewritten digest image %s, replicas=3 and spec 600m/768Mi; got %s", wantImg, string(rawDep))
 	}
 	var planDigest, liveDigest string
-	if err := h.DB.QueryRowContext(ctx, `SELECT render_digest FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='all12'`, proj.ID).Scan(&planDigest); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT render_digest FROM delivery_plan_items WHERE project_id=$1 AND service_name='all12'`, proj.ID).Scan(&planDigest); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.DB.QueryRowContext(ctx, `SELECT artifact_digest FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='all12'`, envID).Scan(&liveDigest); err != nil {

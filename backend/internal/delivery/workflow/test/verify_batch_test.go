@@ -24,21 +24,21 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
 		}
 	}
 	exec(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,'delivery_verify',$1,'succeeded')`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,verify_run_id,param_snapshot_id)
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,verify_run_id,param_snapshot_id)
  VALUES($1,$2,$1,'sample','deploy','verifying','verify',$1,$1)`, id, h.EnvID)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status,check_details)
+	exec(`INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id,execution_status,check_status,check_details)
  SELECT $1||'-'||n,$1,$2,n,'svc',$1||'-'||n,'check','v1','one','succeeded','running',jsonb_build_object('totalChecks',$4::int,'checks','[]'::jsonb) FROM generate_series(1,$3::int)n`, id, h.EnvID, n, checks)
 	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id)
- SELECT environment_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_v2_plan_items WHERE project_id=$1`, id)
+ SELECT environment_id,service_name,target_key,'sample',to_version,to_version_id FROM delivery_plan_items WHERE project_id=$1`, id)
 	exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,position,status,input_json)
  SELECT $1||'-s'||j,$1,'verify:svc:'||j,'serviceCheck',j,'succeeded',jsonb_build_object(
- 'envId',$3::text,'projectId',$1::text,'paramSnapshotId',$1::text,'product','sample','targetKind','host','serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_v2_plan_items WHERE project_id=$1),
+ 'envId',$3::text,'projectId',$1::text,'paramSnapshotId',$1::text,'product','sample','targetKind','host','serviceName','svc','targets',(SELECT jsonb_agg(target_key ORDER BY seq) FROM delivery_plan_items WHERE project_id=$1),
  'check',jsonb_build_object('name','存活','kind','tcp','target','port-'||j),
  'checkIndex',j,'totalChecks',$2::int,'versionId','one','version','v1')
  FROM generate_series(0,$2::int-1)j`, id, checks, h.EnvID)
 	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,ordinal,status,attempt_count)
  SELECT s.id||'-'||p.seq,$1,s.id,p.target_kind,p.target_key,p.service_name,p.seq,'succeeded',1
- FROM exec_steps s JOIN delivery_v2_plan_items p ON p.project_id=s.run_id WHERE s.run_id=$1`, id)
+ FROM exec_steps s JOIN delivery_plan_items p ON p.project_id=s.run_id WHERE s.run_id=$1`, id)
 	run, err := h.Server.Execution.GetRun(ctx, h.EnvID, id)
 	if err != nil || len(run.Steps) != checks {
 		t.Fatalf("fixture %s: %v", id, err)
@@ -77,10 +77,10 @@ func BenchmarkDeliveryVerifyReceiptsPostgres(b *testing.B) {
 					b.Fatal(err)
 				}
 				var got int
-				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items i
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_plan_items i
  JOIN delivery_live_inventory l USING (environment_id,service_name,target_key)
  WHERE i.project_id=$1 AND check_status='passed' AND last_check_status='passed'
- AND (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1)=$2`, run.ID, n).Scan(&got); err != nil || got != n {
+ AND (SELECT count(*) FROM delivery_events WHERE project_id=$1)=$2`, run.ID, n).Scan(&got); err != nil || got != n {
 					_ = tx.Rollback()
 					b.Fatalf("receipt count=%d err=%v", got, err)
 				}
@@ -129,15 +129,15 @@ func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM receipt_writes),
  (SELECT coalesce(sum(n),0) FROM receipt_writes),
- (SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$1
+ (SELECT count(*) FROM delivery_plan_items WHERE project_id=$1
   AND check_status=CASE WHEN seq=90 THEN 'failed' ELSE 'passed' END
   AND jsonb_array_length(check_details->'checks')=2 AND check_details#>>'{checks,0,target}'='port-0'
   AND check_details#>>'{checks,1,target}'='port-1'),
  (SELECT count(*) FROM delivery_live_inventory WHERE last_check_at IS NOT NULL
   AND last_check_status=CASE WHEN target_key='checks-90-90' THEN 'failed' ELSE 'passed' END),
- (SELECT count(*) FROM delivery_v2_events WHERE payload->>'message'='端口异常，"重试"' AND status='failed'
+ (SELECT count(*) FROM delivery_events WHERE payload->>'message'='端口异常，"重试"' AND status='failed'
   AND message='svc [checks-90-90] 检查 存活：端口异常，"重试"'),
- (SELECT array_agg(payload->>'targetKey' ORDER BY seq) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.updated'
+ (SELECT array_agg(payload->>'targetKey' ORDER BY seq) FROM delivery_events WHERE project_id=$1 AND event_type='item.updated'
   AND step_key='verify' AND status=payload->>'checkStatus' AND payload->>'planItemId'=payload->>'targetKey'
   AND payload->>'serviceName'='svc' AND payload->>'checkName'='存活')`, run.ID).Scan(&statements, &writes, &plans, &inventory, &failures, &events); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := verificationReceipts(t, h, 6, 1)
 	for _, tc := range []struct{ table, op string }{
-		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
+		{"delivery_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_events", "INSERT"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
@@ -174,10 +174,10 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 			}
 			var unchanged bool
 			if err := h.DB.QueryRowContext(ctx, `SELECT status='verifying'
- AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id=$1)
- AND NOT EXISTS (SELECT FROM delivery_v2_plan_items WHERE project_id=$1 AND check_status<>'running')
+ AND NOT EXISTS (SELECT FROM delivery_events WHERE project_id=$1)
+ AND NOT EXISTS (SELECT FROM delivery_plan_items WHERE project_id=$1 AND check_status<>'running')
  AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE last_check_at IS NOT NULL)
- FROM delivery_v2_projects WHERE id=$1`, run.ID).Scan(&unchanged); err != nil || !unchanged {
+ FROM delivery_projects WHERE id=$1`, run.ID).Scan(&unchanged); err != nil || !unchanged {
 				t.Fatalf("unchanged=%v err=%v", unchanged, err)
 			}
 		})
@@ -191,10 +191,10 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 	var complete bool
 	if err := h.DB.QueryRowContext(ctx, `SELECT status='pending_acceptance'
  AND (SELECT count(*)=4 FROM receipt_writes)
- AND (SELECT count(*)=7 FROM delivery_v2_events WHERE project_id=$1)
- AND (SELECT count(*)=6 FROM delivery_v2_plan_items WHERE project_id=$1 AND check_status='passed')
+ AND (SELECT count(*)=7 FROM delivery_events WHERE project_id=$1)
+ AND (SELECT count(*)=6 FROM delivery_plan_items WHERE project_id=$1 AND check_status='passed')
  AND (SELECT count(*)=6 FROM delivery_live_inventory WHERE last_check_status='passed')
- FROM delivery_v2_projects WHERE id=$1`, run.ID).Scan(&complete); err != nil || !complete {
+ FROM delivery_projects WHERE id=$1`, run.ID).Scan(&complete); err != nil || !complete {
 		t.Fatalf("reconciled=%v err=%v", complete, err)
 	}
 }
@@ -257,20 +257,20 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 			case "wrong environment":
 				modify("envId", "other")
 			case "plan without version":
-				setup = `UPDATE delivery_v2_projects SET target_version_id='one',target_version='v1' WHERE id='p';
- UPDATE delivery_v2_plan_items SET to_version_id='',to_version='' WHERE id='i'`
+				setup = `UPDATE delivery_projects SET target_version_id='one',target_version='v1' WHERE id='p';
+ UPDATE delivery_plan_items SET to_version_id='',to_version='' WHERE id='i'`
 			case "plan without id":
-				setup = `UPDATE delivery_v2_plan_items SET to_version_id='' WHERE id='i'`
+				setup = `UPDATE delivery_plan_items SET to_version_id='' WHERE id='i'`
 			case "plan without label":
-				setup = `UPDATE delivery_v2_plan_items SET to_version='' WHERE id='i'`
+				setup = `UPDATE delivery_plan_items SET to_version='' WHERE id='i'`
 			case "wrong version":
 				modify("versionId", "other")
 			case "wrong version label":
 				modify("version", "v2")
 			case "skip":
-				setup = "UPDATE delivery_v2_plan_items SET action='skip' WHERE id='i'"
+				setup = "UPDATE delivery_plan_items SET action='skip' WHERE id='i'"
 			case "remove":
-				setup = "UPDATE delivery_v2_plan_items SET action='remove' WHERE id='i'"
+				setup = "UPDATE delivery_plan_items SET action='remove' WHERE id='i'"
 			case "out of bounds":
 				r = checkReceipt(h.EnvID, 2, 1, execution.StatusSucceeded)
 			case "running":
@@ -312,7 +312,7 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 				} else {
 					r.Target.TargetKey = "none:svc"
 				}
-				if _, err := tx.ExecContext(ctx, "UPDATE delivery_v2_plan_items SET target_kind=$1,target_key=$2 WHERE id='i'", name, r.Target.TargetKey); err != nil {
+				if _, err := tx.ExecContext(ctx, "UPDATE delivery_plan_items SET target_kind=$1,target_key=$2 WHERE id='i'", name, r.Target.TargetKey); err != nil {
 					t.Fatal(err)
 				}
 				// 数据库是独立的现网目标。外部依赖没有实例，不能更新同名主机。
@@ -337,7 +337,7 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 			var events int
 			if err := tx.QueryRowContext(ctx, `SELECT check_status='passed',
  (SELECT last_check_status='passed' FROM delivery_live_inventory WHERE service_name='svc'),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id='p') FROM delivery_v2_plan_items WHERE id='i'`).Scan(&updated, &stamped, &events); err != nil {
+ (SELECT count(*) FROM delivery_events WHERE project_id='p') FROM delivery_plan_items WHERE id='i'`).Scan(&updated, &stamped, &events); err != nil {
 				t.Fatal(err)
 			}
 			stamp := valid && name != "external"
@@ -354,7 +354,7 @@ func TestDeliveryVerifyReceiptReinstallPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := verificationReceipts(t, h, 4, 1)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install',execution_id='deploy-1' WHERE seq<=3;
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET action='install',execution_id='deploy-1' WHERE seq<=3;
  UPDATE delivery_live_inventory SET last_execution_id=CASE target_key
  WHEN 'checks-4-1' THEN 'deploy-1' WHEN 'checks-4-2' THEN 'deploy-2'
  WHEN 'checks-4-3' THEN '' ELSE 'other' END`)
@@ -368,8 +368,8 @@ func TestDeliveryVerifyReceiptReinstallPostgres(t *testing.T) {
 	}
 	var plans, events, matching int
 	if err := tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_v2_plan_items WHERE check_status='passed'),
- (SELECT count(*) FROM delivery_v2_events WHERE event_type='item.updated'),
+ (SELECT count(*) FROM delivery_plan_items WHERE check_status='passed'),
+ (SELECT count(*) FROM delivery_events WHERE event_type='item.updated'),
  (SELECT count(*) FROM delivery_live_inventory WHERE
  CASE WHEN target_key IN ('checks-4-2','checks-4-3') THEN last_check_status='' AND last_check_at IS NULL
  ELSE last_check_status='passed' AND last_check_at IS NOT NULL END)`).Scan(&plans, &events, &matching); err != nil {

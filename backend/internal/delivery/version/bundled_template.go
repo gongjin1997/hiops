@@ -101,7 +101,7 @@ func (s *ServiceSpec) deploymentTemplate() (bundledTemplate, error) {
 }
 
 // 引入时定下步骤、参数、安装动作与脚本登记的唯一对应关系。工程按绑定传入已确认的现场值。
-func prepareBundle(ctx context.Context, src io.Reader, m *ManifestV2, services []*ServiceSpec) error {
+func prepareBundle(ctx context.Context, src io.Reader, m *Manifest, services []*ServiceSpec) error {
 	var tpl bundledTemplate
 	if httpx.StrictJSON(src, &tpl) != nil || len(tpl.Steps) == 0 {
 		return errors.New("请提供模板对象和非空 steps，步骤使用 type 与 config")
@@ -129,7 +129,7 @@ func prepareBundle(ctx context.Context, src io.Reader, m *ManifestV2, services [
 }
 
 // 文件只解析一次。每个服务改写自己的脚本名、参数映射与安装动作。
-func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []string) (json.RawMessage, error) {
+func (tpl bundledTemplate) forService(m *Manifest, svc *ServiceSpec, keys []string) (json.RawMessage, error) {
 	if tpl.Name == "" {
 		tpl.Name = m.Product + "-" + svc.Name
 	}
@@ -217,7 +217,7 @@ func (tpl bundledTemplate) forService(m *ManifestV2, svc *ServiceSpec, keys []st
 }
 
 // 清单已声明的参数由清单给定类型和默认值。仅模板声明的参数属于当前服务。
-func (tpl *bundledTemplate) parameters(m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) error {
+func (tpl *bundledTemplate) parameters(m *Manifest, svc *ServiceSpec, visible map[string]ParamDefinition) error {
 	params, issues := contract.ValidateAndNormalizeTemplateParams(tpl.Parameters)
 	if len(issues) > 0 {
 		return fmt.Errorf("%s 无效，%s", issues[0].Field, issues[0].Message)

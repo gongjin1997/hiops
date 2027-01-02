@@ -232,7 +232,7 @@ func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Proje
 	// targets, checks and removals do not write a new inventory digest.
 	var paramHash string
 	if slices.ContainsFunc(changes, planChange.needsParamDigest) {
-		if err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots
+		if err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_param_snapshots
  WHERE id=NULLIF($1,'') AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&paramHash); err != nil {
 			return paramsUnavailableError(err)
 		}
@@ -254,7 +254,7 @@ func (s *Service) persistPlanChangesTx(ctx context.Context, tx *sql.Tx, proj Pro
 // affected row count now covers both updates and events. Polling only
 // reconciles plan state. It must not re-emit the callback's event.
 func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, publish bool) error {
-	const update = `UPDATE delivery_v2_plan_items AS item
+	const update = `UPDATE delivery_plan_items AS item
  SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
      started_at=coalesce(q.started,item.started_at),finished_at=q.finished,
      reason=coalesce(nullif(q.summary,''),item.reason)
@@ -267,7 +267,7 @@ func updateReceiptRows(ctx context.Context, tx *sql.Tx, proj Project, changes []
 	const prefix = `WITH changed AS (`
 	const events = `
  RETURNING q.ord,item.id,item.service_name AS svc,item.target_key AS ref,item.execution_status AS state,item.last_error AS msg)
- INSERT INTO delivery_v2_events(project_id,environment_id,event_type,step_key,status,message,payload,actor_id)
+ INSERT INTO delivery_events(project_id,environment_id,event_type,step_key,status,message,payload,actor_id)
  SELECT $2,$1,'item.updated','deploy_run',state,svc||' ['||ref||'] 执行状态更新为 '||state,
         jsonb_build_object('planItemId',id,'serviceName',svc,'targetKey',ref,'status',state,'error',msg),''
  FROM changed ORDER BY ord`
@@ -327,7 +327,7 @@ func openReceiptItemsTx(ctx context.Context, tx *sql.Tx, proj Project) ([]PlanIt
 		*item, err = scanReceiptItem(row)
 		return err
 	}, `SELECT `+receiptItemColumns+`
- FROM delivery_v2_plan_items
+ FROM delivery_plan_items
  WHERE environment_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id<>''
    AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY seq,id FOR UPDATE`, proj.EnvID, proj.ID, proj.ExecutionRunID)

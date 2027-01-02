@@ -223,7 +223,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 
 	for _, deps := range []string{"missing", "db"} {
 		raw := mkManifest(`[{"name":"db","dependsOn":["` + deps + `"],"deployMode":"none"}]`)
-		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); err == nil || !strings.Contains(err.Error(), deps) {
+		if _, _, _, err := version.ParseAndValidateManifest(raw, nil, false); err == nil || !strings.Contains(err.Error(), deps) {
 			t.Fatalf("unresolved dependency %q: %v", deps, err)
 		}
 	}
@@ -232,7 +232,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		{"name":"db","tier":"M1","dependsOn":["auth"],"deployMode":"none"},
 		{"name":"auth","tier":"M2","deployMode":"none"}
 	]`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(raw1, nil, false); err == nil || !strings.Contains(err.Error(), "db") || !strings.Contains(err.Error(), "auth") {
+	if _, _, _, err := version.ParseAndValidateManifest(raw1, nil, false); err == nil || !strings.Contains(err.Error(), "db") || !strings.Contains(err.Error(), "auth") {
 		t.Fatalf("expected M1->M2 dependency rejection naming db and auth, got err=%v", err)
 	}
 
@@ -241,7 +241,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		{"name":"auth","tier":"M2","dependsOn":["api"],"deployMode":"none"},
 		{"name":"api","tier":"M3","deployMode":"none"}
 	]`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(raw2, nil, false); err == nil || !strings.Contains(err.Error(), "auth") || !strings.Contains(err.Error(), "api") {
+	if _, _, _, err := version.ParseAndValidateManifest(raw2, nil, false); err == nil || !strings.Contains(err.Error(), "auth") || !strings.Contains(err.Error(), "api") {
 		t.Fatalf("expected M2->M3 dependency rejection naming auth and api, got err=%v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		{"name":"svc-a","tier":"M3","dependsOn":["svc-b"],"deployMode":"none"},
 		{"name":"svc-b","tier":"M3","dependsOn":["svc-a"],"deployMode":"none"}
 	]`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(raw3, nil, false); err == nil || !strings.Contains(err.Error(), "svc-a") || !strings.Contains(err.Error(), "svc-b") {
+	if _, _, _, err := version.ParseAndValidateManifest(raw3, nil, false); err == nil || !strings.Contains(err.Error(), "svc-a") || !strings.Contains(err.Error(), "svc-b") {
 		t.Fatalf("expected cycle rejection naming svc-a and svc-b, got err=%v", err)
 	}
 
@@ -261,7 +261,7 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		{"name":"order","tier":"M3","dependsOn":["auth"],"deployMode":"none"},
 		{"name":"gateway","tier":"M3","dependsOn":[" order ","","order"],"deployMode":"none"}
 	]`)
-	if m, _, _, err := version.ParseAndValidateManifestV2(raw4, nil, false); err != nil {
+	if m, _, _, err := version.ParseAndValidateManifest(raw4, nil, false); err != nil {
 		t.Fatalf("expected valid D4 manifest to pass, got err=%v", err)
 	} else if got := m.Services[3].DependsOn; !slices.Equal(got, []string{"order"}) {
 		t.Fatalf("validation and execution must see the same dependencies, got %q", got)
@@ -282,7 +282,7 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 			{"name":"auth-install-2","service":"auth-svc","type":"shell","path":"s2.sh","sha256":"` + sha + `"}
 		]
 	}`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(dupRaw, nil, false); err == nil || !strings.Contains(err.Error(), "最多一个脚本") {
+	if _, _, _, err := version.ParseAndValidateManifest(dupRaw, nil, false); err == nil || !strings.Contains(err.Error(), "最多一个脚本") {
 		t.Fatalf("expected duplicate (service, action) script rejection, got err=%v", err)
 	}
 

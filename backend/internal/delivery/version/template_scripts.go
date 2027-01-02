@@ -14,7 +14,7 @@ import (
 
 // 一个服务只有一个交付结果。主机以最后一个脚本为安装动作，数据库以服务 SQL 收尾。
 // 只写了控制步骤时，补入清单动作，使独立运行模板和工程交付都执行它一次。
-func (tpl *bundledTemplate) completeAction(m *ManifestV2, svc *ServiceSpec) (int, error) {
+func (tpl *bundledTemplate) completeAction(m *Manifest, svc *ServiceSpec) (int, error) {
 	last, action := -1, -1
 	for i, st := range tpl.Steps {
 		if st.Disable {
@@ -66,7 +66,7 @@ type bundledScript struct {
 }
 
 // 不把脚本正文复制到执行输入。模板与清单同时提供安装脚本时必须指向同一个摘要。
-func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m *ManifestV2, svc *ServiceSpec, visible map[string]ParamDefinition) error {
+func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m *Manifest, svc *ServiceSpec, visible map[string]ParamDefinition) error {
 	typ := agentproto.CanonicalScriptType(in.Type)
 	if typ != "" && typ != "shell" && typ != "python" {
 		return errors.New("只支持 Shell 或 Python 脚本")

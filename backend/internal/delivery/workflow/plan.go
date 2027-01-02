@@ -185,14 +185,14 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, req
 	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
 		return DeliveryPlan{}, err
 	}
-	if err := writePlanRows(ctx, tx, len(old)-len(kept), `DELETE FROM delivery_v2_plan_items
+	if err := writePlanRows(ctx, tx, len(old)-len(kept), `DELETE FROM delivery_plan_items
  WHERE project_id=$1 AND environment_id=$2 AND execution_status NOT IN ('succeeded','succeeded_with_warnings')`, projectID, envID); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	if err := insertPlanItems(ctx, tx, p, items[len(kept):]); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
      plan_digest=$7, execution_run_id='', verify_run_id='', param_snapshot_id=$8,planning_digest=$9, updated_at=now()
  WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, p.ParamSnapshotID, p.planningDigest); err != nil {
@@ -241,7 +241,7 @@ func retainPlanHistory(kept, fresh []PlanItem) []PlanItem {
 }
 
 func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) error {
-	err := store.CopyRows(ctx, tx, "delivery_v2_plan_items", []string{
+	err := store.CopyRows(ctx, tx, "delivery_plan_items", []string{
 		"id", "project_id", "environment_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
 		"from_version", "from_revision", "to_version", "to_version_id", "tier", "depends_on", "template_ref", "template_digest", "script_name",
 		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "port", "replicas", "spec", "execution_status",

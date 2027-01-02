@@ -19,11 +19,11 @@ func checkProjectClosure(t *testing.T, h *sampleproduct.ClusterHarness, id, want
 	var reports, accepted, abandoned, acceptAudits, abandonAudits int
 	if err := h.DB.QueryRowContext(t.Context(), `SELECT status, finished_at IS NOT NULL,
   (SELECT count(*) FROM delivery_acceptance_reports WHERE project_id=p.id AND environment_id=p.environment_id),
-  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.accepted'),
-  (SELECT count(*) FROM delivery_v2_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.abandoned'),
+  (SELECT count(*) FROM delivery_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.accepted'),
+  (SELECT count(*) FROM delivery_events WHERE project_id=p.id AND environment_id=p.environment_id AND event_type='project.abandoned'),
   (SELECT count(*) FROM audit_env_events WHERE environment_id=p.environment_id AND resource_id=p.id AND action='delivery.project.accept'),
   (SELECT count(*) FROM audit_env_events WHERE environment_id=p.environment_id AND resource_id=p.id AND action='delivery.project.abandon')
- FROM delivery_v2_projects p WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&status, &finished, &reports, &accepted, &abandoned, &acceptAudits, &abandonAudits); err != nil {
+ FROM delivery_projects p WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&status, &finished, &reports, &accepted, &abandoned, &acceptAudits, &abandonAudits); err != nil {
 		t.Fatal(err)
 	}
 	var sealed, discarded int
@@ -45,7 +45,7 @@ func TestDeliveryProjectClosureAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	for _, action := range []string{"accept", "abandon"} {
 		for _, target := range []struct{ op, table string }{
-			{"UPDATE", "delivery_v2_projects"}, {"INSERT", "delivery_acceptance_reports"}, {"INSERT", "delivery_v2_events"}, {"INSERT", "audit_env_events"},
+			{"UPDATE", "delivery_projects"}, {"INSERT", "delivery_acceptance_reports"}, {"INSERT", "delivery_events"}, {"INSERT", "audit_env_events"},
 		} {
 			if action == "abandon" && target.table == "delivery_acceptance_reports" {
 				continue
@@ -171,7 +171,7 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 				if tc.state != "" {
 					planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES($1,$2,$3,$4,$5)`, id, env, tc.kind, ref, tc.state)
 				}
-				planExec(t, h.DB, `UPDATE delivery_v2_projects SET `+tc.binding+`=$1 WHERE id=$1`, id)
+				planExec(t, h.DB, `UPDATE delivery_projects SET `+tc.binding+`=$1 WHERE id=$1`, id)
 				if tc.name == "check updating" {
 					blocker, err := h.DB.BeginTx(t.Context(), nil)
 					if err != nil {
@@ -198,7 +198,7 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 	id, path := readyAcceptance(t, h, "已结束的执行和调测")
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES
  ('plan-1',$1,'delivery_plan',$2,'succeeded_with_warnings'), ('verify-1',$1,'delivery_verify',$2,'succeeded')`, h.EnvID, id)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='plan-1',verify_run_id='verify-1' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET execution_run_id='plan-1',verify_run_id='verify-1' WHERE id=$1`, id)
 	// The project and both runs are real, but their parameters are not.
 	// Repair only the binding and verify that acceptance becomes available.
 	var before workflow.Project
@@ -212,8 +212,8 @@ func TestDeliveryClosureExecutionEvidencePostgres(t *testing.T) {
 		t.Fatalf("missing snapshot status=%d", resp.StatusCode)
 	}
 	checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json) VALUES ($1,$1,'snapshot-digest','','[]')`, id)
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id=$1", id)
+	planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json) VALUES ($1,$1,'snapshot-digest','','[]')`, id)
+	planExec(t, h.DB, "UPDATE delivery_projects SET param_snapshot_id=$1 WHERE id=$1", id)
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
 	checkProjectClosure(t, h, id, workflow.StatusAccepted)
 }
@@ -245,15 +245,15 @@ func TestDeliveryAbandonActionsPostgres(t *testing.T) {
 	var prior workflow.Project
 	h.API("GET", path, nil, 200, &prior)
 	// Same state and run IDs, but a different update after opening the dialog.
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1`, id)
 	body["expectedProjectUpdatedAt"] = prior.UpdatedAt
 	h.API("POST", path+"/actions/abandon", body, 409, nil)
 	checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
 	for _, status := range []string{workflow.StatusRunning, workflow.StatusVerifying, workflow.StatusStopped, workflow.StatusVerifyFailed, workflow.StatusDraft, workflow.StatusPlanned, workflow.StatusFailed} {
-		planExec(t, h.DB, `UPDATE delivery_v2_projects SET status=$2 WHERE id=$1`, id, status)
+		planExec(t, h.DB, `UPDATE delivery_projects SET status=$2 WHERE id=$1`, id, status)
 		offered(status != workflow.StatusRunning && status != workflow.StatusVerifying)
 	}
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET execution_run_id='exec',verify_run_id='check' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET execution_run_id='exec',verify_run_id='check' WHERE id=$1`, id)
 	offered(false)
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES
  ('exec',$1,'delivery_plan',$2,'failed'),('check',$1,'delivery_verify',$2,'unconfirmed')`, h.EnvID, id)

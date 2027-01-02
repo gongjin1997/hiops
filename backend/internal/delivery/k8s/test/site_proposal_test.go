@@ -230,7 +230,7 @@ func TestProjectContainerScopePostgres(t *testing.T) {
 	restore := testkit.SkipWrite(t, h.DB, "INSERT", "delivery_k8s_manifest_revisions", "NEW.service_name='worker'")
 	h.API("POST", path, workflow.CreateProjectRequest{Name: "混合部署", Scenario: workflow.ScenarioDeploy, TargetVersionID: v.ID}, 500, nil)
 	var created bool
-	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_v2_projects WHERE environment_id=$1 AND name='混合部署')`, h.EnvID).Scan(&created); err != nil || created {
+	if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_projects WHERE environment_id=$1 AND name='混合部署')`, h.EnvID).Scan(&created); err != nil || created {
 		t.Fatalf("project escaped rollback: created=%t err=%v", created, err)
 	}
 	h.API("PATCH", path+"/"+p.ID, map[string]any{"selectedServices": []string{"worker", "queue"}}, 500, nil)

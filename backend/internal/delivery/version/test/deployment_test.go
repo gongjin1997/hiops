@@ -121,9 +121,9 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 		}
 	}
 	check(observedDeployment(0, false))
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id,target_version_id,plan_frozen)
  VALUES('proj',$1,'project','sample','upgrade','running','r','platform',true)`, h.EnvID)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id,to_version,execution_id,execution_step_id,execution_status)
  VALUES('item','proj',$1,'svc-2','private-target','upgrade','platform','v2','r','st','running')`, h.EnvID)
 	check(observedDeployment(0, false))
 	execVersionFixture(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,service_name,status) VALUES('r',$1,'delivery_plan','proj','sample','running')`, h.EnvID)
@@ -136,14 +136,14 @@ func TestVersionDeploymentActivePostgres(t *testing.T) {
 		{"other-env", "exec_runs", "environment_id", h.EnvID, "main"},
 		{"finished", "exec_runs", "status", "running", "succeeded"},
 		{"step-failed", "exec_steps", "status", "running", "failed"},
-		{"stale-run", "delivery_v2_projects", "execution_run_id", "r", "new"},
-		{"planned", "delivery_v2_projects", "status", "running", "planned"},
-		{"wrong-product", "delivery_v2_projects", "product", "sample", "other"},
-		{"uninstall", "delivery_v2_plan_items", "action", "upgrade", "remove"},
-		{"different-service", "delivery_v2_plan_items", "service_name", "svc-2", "missing"},
-		{"version-text", "delivery_v2_plan_items", "to_version", "v2", "v1"},
-		{"version-id", "delivery_v2_plan_items", "to_version_id", "platform", "local"},
-		{"unconfirmed", "delivery_v2_plan_items", "execution_status", "running", "unconfirmed"},
+		{"stale-run", "delivery_projects", "execution_run_id", "r", "new"},
+		{"planned", "delivery_projects", "status", "running", "planned"},
+		{"wrong-product", "delivery_projects", "product", "sample", "other"},
+		{"uninstall", "delivery_plan_items", "action", "upgrade", "remove"},
+		{"different-service", "delivery_plan_items", "service_name", "svc-2", "missing"},
+		{"version-text", "delivery_plan_items", "to_version", "v2", "v1"},
+		{"version-id", "delivery_plan_items", "to_version_id", "platform", "local"},
+		{"unconfirmed", "delivery_plan_items", "execution_status", "running", "unconfirmed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sql := "UPDATE " + tc.table + " SET " + tc.column + "=$1"

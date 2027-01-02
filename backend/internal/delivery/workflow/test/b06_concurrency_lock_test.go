@@ -177,10 +177,10 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 	var planRun workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projRun.ID+"/plan", map[string]any{}, http.StatusOK, &planRun)
 	// Place project & first plan item into running state deterministically.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='running', plan_frozen=true WHERE id=$1`, projRun.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='running', plan_frozen=true WHERE id=$1`, projRun.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='running' WHERE id=$1`, planRun.Items[0].ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_plan_items SET execution_status='running' WHERE id=$1`, planRun.Items[0].ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,7 +230,7 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 		t.Fatalf("Case 3: expected 0 orphan exec_runs after rollback, got %d err=%v", orphanRuns, err)
 	}
 	var orphanSnapshots int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1`, projTx.ID).Scan(&orphanSnapshots); err != nil || orphanSnapshots != 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_snapshots WHERE project_id=$1`, projTx.ID).Scan(&orphanSnapshots); err != nil || orphanSnapshots != 0 {
 		t.Fatalf("Case 3: expected 0 orphan snapshots after rollback, got %d err=%v", orphanSnapshots, err)
 	}
 	var projTxAfter workflow.Project

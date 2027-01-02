@@ -15,7 +15,7 @@ import (
 // KindDeliverySync 在执行回调未完成时补查交付结果。
 const KindDeliverySync = "delivery.sync"
 
-const activeProjects = ` FROM delivery_v2_projects
+const activeProjects = ` FROM delivery_projects
  WHERE status IN ('running','verifying') AND (execution_run_id<>'' OR verify_run_id<>'')`
 
 func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
@@ -60,9 +60,9 @@ func (s *Service) SyncActiveProjects(ctx context.Context, envID string) error {
 	}
 }
 
-// SyncExecution reconciles the active kernel run's persisted state into delivery_v2_plan_items
-// and delivery_v2_projects without synchronously advancing the execution kernel (B07 / B08).
-// Locks delivery_v2_projects and delivery_v2_plan_items BEFORE reading the kernel run in the
+// SyncExecution reconciles the active kernel run's persisted state into delivery_plan_items
+// and delivery_projects without synchronously advancing the execution kernel (B07 / B08).
+// Locks delivery_projects and delivery_plan_items BEFORE reading the kernel run in the
 // same transaction so stale pre-lock snapshots can never overwrite kernel terminal writes,
 // retries, or stop transitions.
 func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) error {
@@ -128,7 +128,7 @@ func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wa
 		if !itemsChanged && nextStatus == proj.Status && nextStep == proj.CurrentStep {
 			return tx.Commit()
 		}
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, current_step=$4, updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status='running' AND execution_run_id=$5`,
 			envID, projectID, nextStatus, nextStep, run.ID); err != nil {
@@ -168,7 +168,7 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	if err != nil {
 		return err
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, current_step=$4, updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND execution_run_id=$5 AND status=$6`,
 		run.EnvID, run.SourceRef, nextStatus, nextStep, run.ID, proj.Status); err != nil {
@@ -218,7 +218,7 @@ func (s *Service) finishVerifyRunTx(ctx context.Context, tx *sql.Tx, proj Projec
 	if proj.Status == nextStatus {
 		return nil
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, current_step=$4, updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND verify_run_id=$5 AND status=$6`,
 		run.EnvID, projectID, nextStatus, nextStep, run.ID, proj.Status); err != nil {

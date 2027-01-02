@@ -153,7 +153,7 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 			return nil
 		},
 	})
-	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
+	if _, err := faultSvc.ImportManifest(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
 		t.Fatalf("expected injected fault error, got %v", err)
 	}
 	// Verify DB row for b16-prod@2.0.0 was cleaned up!
@@ -174,7 +174,7 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE audit_platform_logs ADD CONSTRAINT reject_import CHECK (action <> 'product_version.import') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil {
+	if _, err := cleanSvc.ImportManifest(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil {
 		t.Fatal("import committed without its audit")
 	}
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod' AND version='2.0.0'`).Scan(&leftoverRows); err != nil || leftoverRows != 0 {
@@ -196,10 +196,10 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod' AND version='2.0.0'`).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("partially published version count=%d error=%v", count, err)
 		}
-		_, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user")
+		_, err := cleanSvc.ImportManifest(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user")
 		return err
 	}
-	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "已存在") {
+	if _, err := faultSvc.ImportManifest(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "已存在") {
 		t.Fatalf("concurrent import result: %v", err)
 	}
 	noStagedFiles()
@@ -235,7 +235,7 @@ func TestB16AtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T) {
 			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "bad.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{"bad.sql": "/* \xff */ SELECT 1;\n"})
-	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: badSQL}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+	if _, err := cleanSvc.ImportManifest(ctx, version.ImportRequest{SourcePath: badSQL}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
 		t.Fatalf("binary SQL comment accepted or reported incorrectly: %v", err)
 	}
 	noStagedFiles()

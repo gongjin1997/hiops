@@ -65,9 +65,9 @@ func attentionPage(t *testing.T, h *sampleproduct.ClusterHarness, env, query str
 
 func seedRemoval(t *testing.T, h *sampleproduct.ClusterHarness, env, project, id, host string) {
 	t.Helper()
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,plan_frozen)
  VALUES($1,$2,'工程 '||$1,'sample','deploy','running','deploy_run',true) ON CONFLICT(id) DO NOTHING`, project, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items
  (id,project_id,environment_id,service_name,target_key,action,execution_status,from_version,to_version,to_version_id,artifact_digest,last_error,reason)
  VALUES($1,$2,$3,'web',$4,'remove','pending_manual_confirm','1.0','1.0','v1','hash','fixture-private','fixture-private')`, id, project, env, host)
 	u01Exec(t, h.DB, `INSERT INTO delivery_live_inventory
@@ -110,9 +110,9 @@ func TestOverviewAttentionPostgres(t *testing.T) {
 	// Project state can be updated after its frozen snapshot. The task
 	// should retain its earlier time and never expose the stored parameters.
 	snapshotAt := u01DBTodayDate(t, h.DB, "UTC").Add(-time.Hour)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,created_at,digest,values_enc)
+	u01Exec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,created_at,digest,values_enc)
  VALUES('snapshot','delivery',$1,'hash','fixture-private')`, snapshotAt)
-	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET param_snapshot_id='snapshot' WHERE id='delivery'`)
+	u01Exec(t, h.DB, `UPDATE delivery_projects SET param_snapshot_id='snapshot' WHERE id='delivery'`)
 	// A foreign cluster cannot enable the local manifest action.
 	attentionPage(t, h, env, "", 0, 1)
 	enableOverviewCluster(t, h, env)
@@ -184,7 +184,7 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 		u01Exec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(product,source_version_id,id,environment_id,service_name,revision,status,file_id,source_kind,created_at)
    VALUES('example','v',$1,$2,'shared',$3,'pending',$5,'version_baseline',$4)`, id, env, i, at, testkit.ManifestFile(t, h.DB, "", "fixture-private").ID)
 	}
-	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET updated_at=$1 WHERE id='project'`, at)
+	u01Exec(t, h.DB, `UPDATE delivery_projects SET updated_at=$1 WHERE id='project'`, at)
 	head := attentionPage(t, h, env, "", 4, 4)
 	if len(head.Items) != 5 || head.NextCursor == "" {
 		t.Fatal("default page size")
@@ -230,7 +230,7 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 			u01Exec(t, h.DB, `UPDATE delivery_k8s_manifest_revisions SET status='ignored' WHERE id=$1`, x.RevisionID)
 			manifests--
 		case "manual_removal":
-			u01Exec(t, h.DB, `UPDATE delivery_v2_plan_items SET waived=true WHERE id=$1`, x.PlanItemID)
+			u01Exec(t, h.DB, `UPDATE delivery_plan_items SET waived=true WHERE id=$1`, x.PlanItemID)
 			removals--
 		}
 	}
@@ -322,15 +322,15 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
 		seedRemoval(t, h, env, "p-"+id, id, id)
 	}
 	seedRemoval(t, h, "main", "p-wrong-env", "wrong-env", "wrong-env")
-	u01Exec(t, h.DB, `UPDATE delivery_v2_projects SET status='accepted' WHERE id='p-accepted';
- UPDATE delivery_v2_projects SET status='abandoned' WHERE id='p-abandoned';
- UPDATE delivery_v2_plan_items SET waived=true WHERE id='waived';
- UPDATE delivery_v2_plan_items SET action='install' WHERE id='other-action';
- UPDATE delivery_v2_plan_items SET script_name='uninstall' WHERE id='automatic';
- UPDATE delivery_v2_plan_items SET execution_status='pending' WHERE id='not-yet';
- UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE id='unconfirmed';
- UPDATE delivery_v2_plan_items SET target_kind='container' WHERE id='other-kind';
- UPDATE delivery_v2_plan_items SET to_version='2.0' WHERE id='stale-version';
+	u01Exec(t, h.DB, `UPDATE delivery_projects SET status='accepted' WHERE id='p-accepted';
+ UPDATE delivery_projects SET status='abandoned' WHERE id='p-abandoned';
+ UPDATE delivery_plan_items SET waived=true WHERE id='waived';
+ UPDATE delivery_plan_items SET action='install' WHERE id='other-action';
+ UPDATE delivery_plan_items SET script_name='uninstall' WHERE id='automatic';
+ UPDATE delivery_plan_items SET execution_status='pending' WHERE id='not-yet';
+ UPDATE delivery_plan_items SET execution_status='unconfirmed' WHERE id='unconfirmed';
+ UPDATE delivery_plan_items SET target_kind='container' WHERE id='other-kind';
+ UPDATE delivery_plan_items SET to_version='2.0' WHERE id='stale-version';
  UPDATE delivery_live_inventory SET target_kind='container' WHERE target_key='container';
  UPDATE delivery_live_inventory SET version_id='v2' WHERE target_key='stale-id';
  UPDATE delivery_live_inventory SET artifact_digest='other' WHERE target_key='stale-digest';
@@ -338,7 +338,7 @@ func TestOverviewAttentionFiltersPostgres(t *testing.T) {
  UPDATE delivery_live_inventory SET environment_id='main' WHERE target_key='moved';
  DELETE FROM delivery_live_inventory WHERE target_key='gone'`)
 	// Repeated source events must not multiply one live item.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_events(project_id,environment_id,event_type) SELECT 'p-take',$1,'execution.started' FROM generate_series(1,3)`, env)
+	u01Exec(t, h.DB, `INSERT INTO delivery_events(project_id,environment_id,event_type) SELECT 'p-take',$1,'execution.started' FROM generate_series(1,3)`, env)
 	u01SeedExecRun(t, h.DB, env, "other-run", "delivery_plan", "p-take", "manual_intervention", time.Now())
 	if p := attentionPage(t, h, env, "", 0, 1); len(p.Items) != 1 || p.Items[0].PlanItemID != "take" {
 		t.Fatal("ineligible/stale record")

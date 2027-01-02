@@ -257,7 +257,7 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 		*plans[v.instanceKey] = v
 		return nil
 	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,coalesce(i.param_snapshot_id,$5),i.check_details
- FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
+ FROM delivery_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
  AND i.check_status NOT IN ('waived','skipped')
  AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`,
 		proj.EnvID, proj.ID, services, targets, proj.ParamSnapshotID)
@@ -306,7 +306,7 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 	if err != nil {
 		return planWriteError()
 	}
-	return writePlanRows(ctx, tx, len(events), `INSERT INTO delivery_v2_events(project_id,environment_id,event_type,step_key,status,message,payload)
+	return writePlanRows(ctx, tx, len(events), `INSERT INTO delivery_events(project_id,environment_id,event_type,step_key,status,message,payload)
  SELECT $2,$1,'item.updated',$4,e->>'checkStatus',
  (e->>'serviceName')||' ['||(e->>'targetKey')||'] 检查 '||(e->>'checkName')||'：'||(e->>'message'),e
  FROM jsonb_array_elements($3) WITH ORDINALITY AS events(e,ord) ORDER BY ord`, proj.EnvID, proj.ID, raw, proj.verificationStep())
@@ -327,7 +327,7 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
 		ids[i], states[i], details[i] = v.id, v.status, string(raw)
 	}
 	row := tx.QueryRowContext(ctx, `WITH changed AS (
- UPDATE delivery_v2_plan_items i
+ UPDATE delivery_plan_items i
  SET check_status=q.state, check_details=q.details || jsonb_build_object('checkedAt',statement_timestamp())
  FROM unnest($4::text[],$5::text[],$6::jsonb[]) AS q(id,state,details)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id

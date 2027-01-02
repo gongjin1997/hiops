@@ -260,8 +260,8 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 	} else {
 		var sealed, digest string
 		var redacted []byte
-		err := tx.QueryRowContext(ctx, `SELECT s.values_enc,s.digest,s.redacted_json FROM delivery_v2_param_snapshots s
-    JOIN delivery_v2_projects p ON p.id=s.project_id
+		err := tx.QueryRowContext(ctx, `SELECT s.values_enc,s.digest,s.redacted_json FROM delivery_param_snapshots s
+    JOIN delivery_projects p ON p.id=s.project_id
     WHERE s.id=$1 AND p.environment_id=$2 AND p.product=$3`, ref, env, product).Scan(&sealed, &digest, &redacted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, previewError("paramsRef", "请选择本环境同产品的工程参数快照")

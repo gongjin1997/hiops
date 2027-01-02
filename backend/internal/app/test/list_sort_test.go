@@ -30,7 +30,7 @@ func TestListSortPostgres(t *testing.T) {
 	exec(`INSERT INTO deploy_components(environment_id,id,name,code,steps,updated_at) VALUES ('main','c1','a','a','[]','2026-12-05T10:00:00Z'),('main','c2','b','b','[]','2026-12-02T10:00:00Z')`)
 	exec(`WITH g AS (INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES ('main','g1','a','1','r'),('main','g2','b','1','r'))
  INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_at) VALUES ('main','g1','1','[]','2026-12-05T10:00:00Z'),('main','g2','1','[]','2026-12-02T10:00:00Z')`)
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_at) VALUES
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_at) VALUES
  ('p1','main','b','erp','deploy','draft','{}','{}','2026-12-01T10:00:00Z'),('p2','main','a','erp','deploy','draft','{}','{}','2026-12-02T10:00:00Z')`)
 	exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','f','f',1);
  INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','f',1,'{"steps":[]}');

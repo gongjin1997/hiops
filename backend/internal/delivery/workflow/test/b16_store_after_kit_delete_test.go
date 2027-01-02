@@ -550,7 +550,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 			t.Fatalf("wrong source for %s, version match=%t digest match=%t", it.ServiceName, it.TemplateVersion == want, it.ArtifactDigest == digests[it.ServiceName].Combined)
 		}
 		var persisted string
-		if err := h.DB.QueryRow(`SELECT template_version FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND id=$3`, h.EnvID, plan.ProjectID, it.ID).Scan(&persisted); err != nil || persisted != want {
+		if err := h.DB.QueryRow(`SELECT template_version FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2 AND id=$3`, h.EnvID, plan.ProjectID, it.ID).Scan(&persisted); err != nil || persisted != want {
 			t.Fatal("snapshot not stored")
 		}
 	}
@@ -572,12 +572,12 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	if workflow.ComputePlanDigest(plan.Product, plan.Scenario, plan.TargetVersionID, copyItems) != plan.PlanDigest {
 		t.Fatal("preview metadata changed execution digest")
 	}
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1`, plan.ProjectID)
+	planExec(t, h.DB, `UPDATE delivery_projects SET plan_frozen=true WHERE id=$1`, plan.ProjectID)
 	doWFRequest(t, h, "POST", path+"/plan", map[string]any{}, 409)
 	// Simulate later source drift and a historic success. Read paths must
 	// never refill the plan from the changed source document.
 	planExec(t, h.DB, `UPDATE delivery_version_services SET template_doc='{"version":"v-new"}' WHERE version_id=$1 AND service_name IN ('web','api')`, pv.ID)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE project_id=$1 AND service_name='web'`, plan.ProjectID)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET execution_status='succeeded' WHERE project_id=$1 AND service_name='web'`, plan.ProjectID)
 	snapshotReopen(t, h, path, plan)
 	var next workflow.DeliveryPlan
 	h.API("POST", path+"/plan", reviewedPlan(t, h, plan.ProjectID), 200, &next)
@@ -597,7 +597,7 @@ func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
 	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "saved" {
 		t.Fatal("expected explicit template version")
 	}
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET template_version='',artifact_digest='',render_digest='' WHERE project_id=$1`, plan.ProjectID)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET template_version='',artifact_digest='',render_digest='' WHERE project_id=$1`, plan.ProjectID)
 	member, uid := loginWorkflowUser(t, h, "snapshot-read")
 	role := "/api/v1/system/environments/" + h.EnvID + "/members/" + uid
 	h.API("PUT", role, map[string]string{"level": "read"}, 200, nil)

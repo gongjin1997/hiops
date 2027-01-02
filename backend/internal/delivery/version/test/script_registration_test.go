@@ -33,12 +33,12 @@ func scriptKit(t *testing.T, h *sampleproduct.ClusterHarness, ver string, change
 		t.Fatal(err)
 	}
 	if change != nil {
-		change(built.ManifestV2.Scripts)
-		raw, err := json.Marshal(built.ManifestV2)
+		change(built.Manifest.Scripts)
+		raw, err := json.Marshal(built.Manifest)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(built.ManifestV2Path, raw, 0600); err != nil {
+		if err := os.WriteFile(built.ManifestPath, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -454,7 +454,7 @@ func TestImportIndependentOfEnvironmentsPostgres(t *testing.T) {
 	operator, uid := n06Account(t, h, "script-writer", h.EnvID, "operate")
 	req := version.ImportRequest{SourcePath: rel}
 	registrationAPI(t, operator.h, "POST", n06System+"/import", req, 403, nil)
-	if _, err := h.Server.Versions.ImportManifestV2(t.Context(), req, uid, "script-writer", "user"); err == nil {
+	if _, err := h.Server.Versions.ImportManifest(t.Context(), req, uid, "script-writer", "user"); err == nil {
 		t.Fatal("an operator published a platform version")
 	}
 	execVersionFixture(t, h.DB, `ALTER VIEW ops_script_sources RENAME TO temporarily_unavailable`)

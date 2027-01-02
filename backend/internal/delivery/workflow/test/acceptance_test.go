@@ -22,9 +22,9 @@ func readyAcceptance(t *testing.T, h *sampleproduct.ClusterHarness, name string)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	var p workflow.Project
 	h.API(http.MethodPost, base, map[string]any{"name": name, "scenario": workflow.ScenarioDialingTest, "product": "sample"}, 201, &p)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='pending_acceptance', current_step='accept',
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='pending_acceptance', current_step='accept',
  plan_digest='plan-fixture' WHERE environment_id=$1 AND id=$2`, h.EnvID, p.ID)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status)
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status)
  VALUES($1,$1,$2,'web','target','check','passed')`, p.ID, h.EnvID)
 	return p.ID, base + "/" + p.ID
 }
@@ -150,15 +150,15 @@ func TestDeliveryAcceptanceWithoutExecutionPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,param_key,value_text)
  VALUES ('new-plan',$1,'sample','environment','FEATURE','changed after planning')`, h.EnvID)
 	id, path := readyAcceptance(t, h, "无执行项")
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='skip',execution_status='skipped' WHERE project_id=$1`, id)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='planned' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET action='skip',execution_status='skipped' WHERE project_id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='planned' WHERE id=$1`, id)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
 	if len(report.Snapshot.RedactedParams) != 0 {
 		t.Fatalf("report copied %d current site values without executing", len(report.Snapshot.RedactedParams))
 	}
 	frozen, frozenPath := readyAcceptance(t, h, "冻结后丢失快照")
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", frozen)
+	planExec(t, h.DB, "UPDATE delivery_projects SET plan_frozen=true WHERE id=$1", frozen)
 	resp := h.DoRaw(http.MethodPost, frozenPath+"/actions/accept", map[string]any{}, nil)
 	resp.Body.Close()
 	if resp.StatusCode != 422 {
@@ -166,7 +166,7 @@ func TestDeliveryAcceptanceWithoutExecutionPostgres(t *testing.T) {
 	}
 	checkProjectClosure(t, h, frozen, workflow.StatusPendingAcceptance)
 	orphan, orphanPath := readyAcceptance(t, h, "项目缺失关联执行")
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_id='old-run' WHERE project_id=$1", orphan)
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_id='old-run' WHERE project_id=$1", orphan)
 	var project workflow.Project
 	h.API("GET", orphanPath, nil, 200, &project)
 	if project.Summary == nil || project.Summary.CanAccept || !strings.Contains(project.Summary.AcceptBlocker, "参数快照") {
@@ -192,10 +192,10 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 				digest = "  "
 			}
 			if tc.data != "" {
-				planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+				planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
        VALUES($1,$2,$3,'',$4)`, id, owner, digest, tc.data)
 			}
-			planExec(t, h.DB, `UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id=$1`, id)
+			planExec(t, h.DB, `UPDATE delivery_projects SET param_snapshot_id=$1 WHERE id=$1`, id)
 			resp := h.DoRaw(http.MethodPost, path+"/actions/accept", map[string]any{}, nil)
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusUnprocessableEntity {
@@ -206,9 +206,9 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 	}
 	for _, data := range []string{"[]", `[{"key":"mode","scope":"site","value":"on"},{"key":"private","scope":"site","sensitive":true,"value":"test-marker"}]`} {
 		id, path := readyAcceptance(t, h, "参数快照-"+data[:2])
-		planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+		planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
     VALUES($1,$1,'snapshot-digest','',$2)`, id, data)
-		planExec(t, h.DB, `UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id=$1`, id)
+		planExec(t, h.DB, `UPDATE delivery_projects SET param_snapshot_id=$1 WHERE id=$1`, id)
 		var report workflow.AcceptanceReport
 		h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
 		params := report.Snapshot.RedactedParams
@@ -237,9 +237,9 @@ func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
  ('b','alternate','LOCAL','service','web',' Secret ',false),
  ('c','other','VISIBLE','environment','','secret',true),
  ('d','catalog','VISIBLE','environment','','secret',true)`)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='2.0',param_snapshot_id=$1 WHERE id=$1`, id)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version='1.0' WHERE id=$1`, id)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+	planExec(t, h.DB, `UPDATE delivery_projects SET target_version_id='target',target_version='2.0',param_snapshot_id=$1 WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET to_version='1.0' WHERE id=$1`, id)
+	planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
  VALUES($1,$1,'snapshot-digest','','[
  {"scope":"environment","key":"ENV","value":"older"},
  {"scope":"service","serviceName":"web","key":"LOCAL","value":"prior"},
@@ -247,7 +247,7 @@ func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
  {"scope":"environment","key":"VISIBLE","value":"visible"}]')`, id)
 	// 仅有标签无法准确选择保护规则。补齐计划项编号后再验收。
 	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, http.StatusUnprocessableEntity, nil)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version_id='alternate' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET to_version_id='alternate' WHERE id=$1`, id)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
 	got := report.Snapshot.RedactedParams
@@ -285,7 +285,7 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 	} {
 		t.Run(tc.id+"/"+tc.ver, func(t *testing.T) {
 			id, path := readyAcceptance(t, h, "版本核对-"+tc.id+tc.ver)
-			planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id=$2,target_version=$3 WHERE id=$1`, id, tc.id, tc.ver)
+			planExec(t, h.DB, `UPDATE delivery_projects SET target_version_id=$2,target_version=$3 WHERE id=$1`, id, tc.id, tc.ver)
 			if !tc.accepted {
 				resp := h.DoRaw(http.MethodPost, path+"/actions/accept", map[string]any{}, nil)
 				defer resp.Body.Close()
@@ -314,7 +314,7 @@ func TestReportArtifactEvidencePostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,manifest_json)
  VALUES('target','sample','1.0',repeat('2',64),jsonb_build_object('product','sample','version','1.0','formatVersion',2,
  'artifactory',jsonb_build_array(jsonb_build_object('id','file','name','文件','service_name',' web ','version','1.0','checksum_sha256',repeat('A',64)))))`)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='1.0' WHERE id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_projects SET target_version_id='target',target_version='1.0' WHERE id=$1`, id)
 	expectRefusal := func() {
 		t.Helper()
 		resp := h.DoRaw(http.MethodPost, path+"/actions/accept", map[string]any{}, nil)
@@ -376,7 +376,7 @@ func TestDeliveryReportFormatPostgres(t *testing.T) {
 		})
 	}
 	id, path = readyAcceptance(t, h, "超长验收凭据")
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET waive_reason=repeat('🟢',16384) WHERE project_id=$1`, id)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET waive_reason=repeat('🟢',16384) WHERE project_id=$1`, id)
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
 	resp := h.DoRaw("GET", path+"/acceptance-report?format=xlsx", nil, nil)
 	defer resp.Body.Close()

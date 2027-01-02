@@ -50,7 +50,7 @@ func TestOverviewAttentionExpiredPrecheckTitleAndOwnershipPostgres(t *testing.T)
 
 	// Attach a unique delivery project to platVerID so projectId jump target is preserved.
 	const projID = "proj-redis-cluster-205"
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
 		VALUES($1,$2,'Redis 交付工程','redis-cluster-native','deploy','planned','precheck',$3)`,
 		projID, env, platVerID)
 

@@ -302,10 +302,10 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	planExec(t, env, `INSERT INTO delivery_product_versions (id,product,version,manifest_sha256) VALUES('v-health','sample','v1','manifest')`)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest,param_snapshot_id,verify_run_id) VALUES
+	planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest,param_snapshot_id,verify_run_id) VALUES
  ('checks',$1,'checks','sample',$2,'verifying','verify','plan','frozen','checks-run'),
  ('other',$1,'other','sample',$2,'verifying','verify','plan','elsewhere','other-run')`, h.EnvID, workflow.ScenarioDialingTest)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,to_version_id,to_version,action) VALUES
+	planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,to_version_id,to_version,action) VALUES
  ('host','checks',$1,'api',$2,'host','v-health','v1','check'),
  ('external','checks',$1,'api','none:api','external','v-health','v1','check'),
  ('another','other',$1,'api',$2,'host','v-health','v1','check')`, h.EnvID, h.Agents[0].Name)
@@ -313,8 +313,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('elsewhere','other',$1,$2)`, otherDigest, otherValues)
-	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
+	planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES('elsewhere','other',$1,$2)`, otherDigest, otherValues)
+	planExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES('frozen','checks',$1,$2)`, digest, values)
 	const body = "echo ok"
 	planExec(t, env, `INSERT INTO ops_scripts(environment_id,id,script_name,type,file_id,sha256,param_rules,script_status) VALUES
  ($1,'health','health','shell',$2,$3,'{"HIOPS_ACTION":"install|ch[e]ck","REGION":"west","HIOPS_HOST":".+"}','approved')`, h.EnvID, testkit.ScriptFile(t, env, h.EnvID, body), agentproto.ScriptContentDigest(body))

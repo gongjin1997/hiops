@@ -58,12 +58,12 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	}, http.StatusOK, nil)
 
 	// A project that only installs cfg-core from this version.
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status)
  VALUES('d05-proj',$1,'只装配置中心',$2,'deploy',$3,'1.0.0','planned')`, h.EnvID, sampleproduct.ProductCode, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	for i, row := range [][]string{{"cfg-core", "install"}, {other, "skip"}} {
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version,to_version_id)
  VALUES($1,'d05-proj',$2,$3,$4,$5,$6,'1.0.0',$7)`, "d05-item-"+row[0], h.EnvID, i, row[0], h.Agents[0].Name, row[1], pv.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -73,8 +73,8 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 
 func TestPrecheckScopeBeforePlanPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
-	if _, err := h.DB.Exec(`DELETE FROM delivery_v2_plan_items WHERE project_id='d05-proj';
-     UPDATE delivery_v2_projects SET status='draft',selected_services=ARRAY['cfg-core'] WHERE id='d05-proj'`); err != nil {
+	if _, err := h.DB.Exec(`DELETE FROM delivery_plan_items WHERE project_id='d05-proj';
+     UPDATE delivery_projects SET status='draft',selected_services=ARRAY['cfg-core'] WHERE id='d05-proj'`); err != nil {
 		t.Fatal(err)
 	}
 	run := runScopedPrecheck(t, h, pv.ID)
@@ -382,7 +382,7 @@ func TestPrecheckProjectIdentityPostgres(t *testing.T) {
 	root := "/api/v1/environments/" + h.EnvID + "/site/prechecks"
 	var whole site.PrecheckRun
 	h.API(http.MethodPost, root, map[string]string{"versionId": pv.ID}, http.StatusCreated, &whole)
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,target_version_id,status)
  VALUES ('other-env','another','另一个环境',$2,'deploy',$3,'planned'),('other-version',$1,'其他版本',$2,'deploy','other','planned'),
  ('other-product',$1,'其他产品','another','deploy',$3,'draft'),('auto',$1,'回滚',$2,'rollback','','planned'),
  ('draft',$1,'待规划',$2,'deploy',$3,'draft')`, h.EnvID, pv.Product, pv.ID); err != nil {
@@ -412,7 +412,7 @@ func TestPrecheckProjectIdentityPostgres(t *testing.T) {
 			t.Fatalf("%s latest=%q", suffix, latest.ID)
 		}
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version_id)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version_id)
  VALUES('undo','auto',$1,0,'cfg-core','node','rollback',$2)`, h.EnvID, pv.ID); err != nil {
 		t.Fatal(err)
 	}

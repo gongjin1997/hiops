@@ -87,7 +87,7 @@ func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEn
 		prev[id][from] = true
 		return nil
 	}, `SELECT DISTINCT i.to_version_id,coalesce(src.id,''),i.from_version,i.action
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ FROM delivery_plan_items i JOIN delivery_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  LEFT JOIN delivery_product_versions src ON src.product=p.product AND src.version=i.from_version
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
  WHERE i.environment_id=$1 AND p.product=$2 AND i.service_name=$3 AND i.target_key=$4 AND i.target_kind='database'

@@ -53,9 +53,9 @@ func TestSitePlanOutdatedServicesPostgres(t *testing.T) {
 
 	save("erp", param("HOST", "a", ""), param("PORT", "1", "api"), secret)
 	check("没有部署过", nil)
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES('p1',$1,'one','erp','deploy','accepted'),('p2',$1,'two','erp','deploy','accepted'),('other','main','x','erp','deploy','accepted')`, h.EnvID)
-	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,created_at,digest,values_enc)
+	exec(`INSERT INTO delivery_param_snapshots(id,project_id,created_at,digest,values_enc)
  VALUES('s1','p1',clock_timestamp(),'d1','-'),('foreign','other',now()+interval '1 day','d1','-')`)
 	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,target_kind,product,version,version_id,param_snapshot_digest)
  VALUES($1,'api','app-01','host','erp','1','v1','d1'),($1,'api','app-02','host','erp','1','v1','d1'),
@@ -67,12 +67,12 @@ func TestSitePlanOutdatedServicesPostgres(t *testing.T) {
 		t.Helper()
 		exec(`UPDATE delivery_live_inventory SET last_execution_id=$2
  WHERE environment_id=$1 AND param_snapshot_digest=CASE $2 WHEN 'run1' THEN 'd1' ELSE 'd2' END`, h.EnvID, run)
-		exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,
+		exec(`INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,
  to_version_id,execution_id,param_snapshot_id,execution_status)
  SELECT x.id||l.service_name||l.target_key,x.source_ref,l.environment_id,l.service_name,l.target_key,l.target_kind,'install',
  l.version_id,x.id,s.id,'succeeded'
  FROM delivery_live_inventory l JOIN exec_runs x ON x.id=l.last_execution_id AND x.environment_id=l.environment_id
- JOIN delivery_v2_param_snapshots s ON s.project_id=x.source_ref AND s.digest=l.param_snapshot_digest
+ JOIN delivery_param_snapshots s ON s.project_id=x.source_ref AND s.digest=l.param_snapshot_digest
  WHERE l.environment_id=$1 AND x.id=$2`, h.EnvID, run)
 	}
 	deploy("run1")
@@ -89,12 +89,12 @@ func TestSitePlanOutdatedServicesPostgres(t *testing.T) {
 	save("erp", secret)
 	check("敏感参数改过就算", map[string]string{"api": "v1:HOST ", "web": "v1:HOST v1:TOKEN "})
 
-	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,created_at,digest,values_enc)
+	exec(`INSERT INTO delivery_param_snapshots(id,project_id,created_at,digest,values_enc)
  VALUES('unused','p2',clock_timestamp(),'d1','-')`)
 	check("别的工程产生相同摘要，不能抹掉尚未部署的参数", map[string]string{"api": "v1:HOST ", "web": "v1:HOST v1:TOKEN "})
 
 	save("erp", param("HOST", "fixed", "web"))
-	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,created_at,digest,values_enc)
+	exec(`INSERT INTO delivery_param_snapshots(id,project_id,created_at,digest,values_enc)
  VALUES('s2','p2',clock_timestamp(),'d2','-')`)
 	exec(`UPDATE delivery_live_inventory SET param_snapshot_digest='d2' WHERE environment_id=$1 AND service_name='web'`, h.EnvID)
 	exec(`UPDATE delivery_live_inventory SET param_snapshot_digest='d2',version_id='v2',version='2' WHERE environment_id=$1 AND target_key='app-02'`, h.EnvID)

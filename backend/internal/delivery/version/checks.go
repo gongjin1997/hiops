@@ -107,7 +107,7 @@ func (c *CheckSpec) normalize(mode string) error {
 }
 
 // 产品模板也可定义服务参数，待模板合并后再校验检查目标。
-func (m *ManifestV2) validateCheckTargets() error {
+func (m *Manifest) validateCheckTargets() error {
 	for _, svc := range m.Services {
 		visible := map[string]map[string]ParamDefinition{}
 		for _, check := range svc.Checks {

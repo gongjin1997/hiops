@@ -89,7 +89,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 			default:
 			}
 			var gap int
-			if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_plan_items pi
+			if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_plan_items pi
 WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
   AND NOT EXISTS (
     SELECT 1 FROM delivery_live_inventory inv
@@ -229,7 +229,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	}
 	// 核对计划项和执行结束事件均已落库。
 	var evCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type IN ('item.updated','execution.terminal')`, proj.ID).Scan(&evCount); err != nil || evCount < 2 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type IN ('item.updated','execution.terminal')`, proj.ID).Scan(&evCount); err != nil || evCount < 2 {
 		t.Fatalf("B07: expected item.updated & execution.terminal SSE events in DB, got count=%d err=%v", evCount, err)
 	}
 	// Verify delivery.sync task kind is registered in scheduler runner.
@@ -246,8 +246,8 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 }
 
 // waitForLockWaiter waits deterministically via pg_stat_activity until a concurrent
-// PostgreSQL session is blocked on a Lock wait touching delivery_v2_projects or
-// delivery_v2_plan_items (no arbitrary sleep guessing).
+// PostgreSQL session is blocked on a Lock wait touching delivery_projects or
+// delivery_plan_items (no arbitrary sleep guessing).
 func waitForLockWaiter(t *testing.T, db *sql.DB, timeout time.Duration) {
 	t.Helper()
 	waitForLockWaiterOnTable(t, db, "", timeout)
@@ -272,7 +272,7 @@ WHERE datname = current_database()
   AND pid <> pg_backend_pid()
   AND state = 'active'
   AND wait_event_type = 'Lock'
-  AND (query ILIKE '%delivery_v2_plan_items%' OR query ILIKE '%delivery_v2_projects%')`).Scan(&waiting)
+  AND (query ILIKE '%delivery_plan_items%' OR query ILIKE '%delivery_projects%')`).Scan(&waiting)
 		}
 		if err == nil && waiting > 0 {
 			return
@@ -291,7 +291,7 @@ WHERE datname = current_database()
 //     GET /delivery/projects/{id} (which calls SyncExecution) until PG16 confirms it is
 //     blocked on the lock, then release the kernel commit.
 //  4. Before the fix, SyncExecution read stale (proj=running, target=running, item=pending)
-//     outside the lock and overwrote delivery_v2_plan_items back to 'running' after the
+//     outside the lock and overwrote delivery_plan_items back to 'running' after the
 //     kernel committed 'succeeded' + 'pending_verification', permanently dropping 'verify'.
 //  5. After the fix, SyncExecution locks the project + plan items first and reads the fresh
 //     kernel state inside the same transaction: report-worker stays 'succeeded' (count=2),
@@ -473,13 +473,13 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		}
 	}
 
-	// Direct DB cross-check: exec_runs and delivery_v2_plan_items must both be succeeded.
+	// Direct DB cross-check: exec_runs and delivery_plan_items must both be succeeded.
 	var runStatus, rwItemStatus string
 	var rwAttempt int
 	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM exec_runs WHERE id=$1`, origRunID).Scan(&runStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status, attempt_count FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='report-worker'`, proj.ID).Scan(&rwItemStatus, &rwAttempt); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT execution_status, attempt_count FROM delivery_plan_items WHERE project_id=$1 AND service_name='report-worker'`, proj.ID).Scan(&rwItemStatus, &rwAttempt); err != nil {
 		t.Fatal(err)
 	}
 	if runStatus != execution.StatusSucceeded || rwItemStatus != execution.StatusSucceeded || rwAttempt != 2 {
@@ -614,10 +614,10 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		runID := failed.ExecutionRunID
 		stepID := failed.PlanItems[0].ExecutionStepID
 
-		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='running', current_step='deploy_run' WHERE id=$1`, proj.ID); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='running', current_step='deploy_run' WHERE id=$1`, proj.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='pending', last_error='', finished_at=NULL WHERE project_id=$1`, proj.ID); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_plan_items SET execution_status='pending', last_error='', finished_at=NULL WHERE project_id=$1`, proj.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := h.DB.ExecContext(ctx, `UPDATE exec_runs SET status='running', finished_at=NULL WHERE id=$1`, runID); err != nil {
@@ -638,7 +638,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		defer txCancel.Rollback()
 
 		now := time.Now().UTC()
-		if _, err := txCancel.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='stopped', updated_at=$2 WHERE environment_id=$1 AND id=$3`, h.EnvID, now, proj.ID); err != nil {
+		if _, err := txCancel.ExecContext(ctx, `UPDATE delivery_projects SET status='stopped', updated_at=$2 WHERE environment_id=$1 AND id=$3`, h.EnvID, now, proj.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := txCancel.ExecContext(ctx, `UPDATE exec_targets SET status='cancelled', error_message='操作员停止执行', finished_at=$2 WHERE step_id=$1`, stepID, now); err != nil {
@@ -735,7 +735,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 // interleaving between SyncExecution (project -> plan items) and the kernel's same-tx
 // terminal hooks (ApplyTargetResultsTx + ApplyRunTerminalTx, called in the same DB tx by
 // internal/execution/engine.go Phase 1/Phase 3 and internal/execution/actions.go).
-// Without ApplyTargetResultsTx locking delivery_v2_projects before delivery_v2_plan_items,
+// Without ApplyTargetResultsTx locking delivery_projects before delivery_plan_items,
 // BOTH subtests deterministically trigger a PostgreSQL 40P01 AB-BA deadlock.
 func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	ctx := context.Background()
@@ -795,10 +795,10 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		stepID := failed.PlanItems[0].ExecutionStepID
 
 		// Place project + kernel run into active in-flight retry attempt #2 right before Phase-3 terminal commit.
-		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='running', current_step='deploy_run' WHERE id=$1`, proj.ID); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='running', current_step='deploy_run' WHERE id=$1`, proj.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='running', attempt_count=2, last_error='', finished_at=NULL WHERE project_id=$1`, proj.ID); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_plan_items SET execution_status='running', attempt_count=2, last_error='', finished_at=NULL WHERE project_id=$1`, proj.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := h.DB.ExecContext(ctx, `UPDATE exec_runs SET status='running', finished_at=NULL WHERE id=$1`, runID); err != nil {
@@ -815,8 +815,8 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 
 	// Direction A: Kernel tx executes ApplyTargetResultsTx first and pauses BEFORE calling
 	// ApplyRunTerminalTx in the SAME transaction, while SyncExecution starts concurrently.
-	// Because ApplyTargetResultsTx locks delivery_v2_projects BEFORE delivery_v2_plan_items,
-	// SyncExecution blocks on delivery_v2_projects (no AB-BA cycle) and sees committed
+	// Because ApplyTargetResultsTx locks delivery_projects BEFORE delivery_plan_items,
+	// SyncExecution blocks on delivery_projects (no AB-BA cycle) and sees committed
 	// terminal state after txKernel finishes ApplyRunTerminalTx + Commit.
 	t.Run("KernelTargetBeforeRunTerminalVsSyncExecution", func(t *testing.T) {
 		projID, runID, stepID := setupRunningRetryState(t, "p522-dir-a")
@@ -865,9 +865,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 			syncErrCh <- wf.SyncExecution(syncCtx, h.EnvID, projID)
 		}()
 
-		// Confirm deterministically that SyncExecution is blocked specifically on delivery_v2_projects
-		// (proving ApplyTargetResultsTx already acquired delivery_v2_projects before delivery_v2_plan_items).
-		waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 5*time.Second)
+		// Confirm deterministically that SyncExecution is blocked specifically on delivery_projects
+		// (proving ApplyTargetResultsTx already acquired delivery_projects before delivery_plan_items).
+		waitForLockWaiterOnTable(t, h.DB, "delivery_projects", 5*time.Second)
 
 		// Now call ApplyRunTerminalTx in the SAME txKernel — must succeed immediately without deadlock!
 		if err := wf.ApplyRunTerminalTx(ctx, txKernel, runSnap); err != nil {
@@ -891,12 +891,12 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		}
 	})
 
-	// Direction B: Workflow/SyncExecution-ordered transaction acquires delivery_v2_projects FOR UPDATE
-	// first and pauses BEFORE acquiring delivery_v2_plan_items FOR UPDATE, while the kernel's same-tx
+	// Direction B: Workflow/SyncExecution-ordered transaction acquires delivery_projects FOR UPDATE
+	// first and pauses BEFORE acquiring delivery_plan_items FOR UPDATE, while the kernel's same-tx
 	// terminal callback pair (ApplyTargetResultsTx + ApplyRunTerminalTx) runs concurrently.
-	// Without ApplyTargetResultsTx locking delivery_v2_projects first, txKernel would lock
-	// delivery_v2_plan_items and block on delivery_v2_projects inside ApplyRunTerminalTx, causing
-	// txWorkflow's subsequent delivery_v2_plan_items FOR UPDATE to deadlock (SQLSTATE 40P01).
+	// Without ApplyTargetResultsTx locking delivery_projects first, txKernel would lock
+	// delivery_plan_items and block on delivery_projects inside ApplyRunTerminalTx, causing
+	// txWorkflow's subsequent delivery_plan_items FOR UPDATE to deadlock (SQLSTATE 40P01).
 	t.Run("WorkflowProjectLockBeforeItemsVsSameTxKernelCallbacks", func(t *testing.T) {
 		projID, runID, stepID := setupRunningRetryState(t, "p522-dir-b")
 
@@ -908,9 +908,9 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		if _, err := txWorkflow.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
 			t.Fatal(err)
 		}
-		// Step 1 of SyncExecution order: lock delivery_v2_projects FOR UPDATE first.
+		// Step 1 of SyncExecution order: lock delivery_projects FOR UPDATE first.
 		var lockedStatus string
-		if err := txWorkflow.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 FOR UPDATE`, h.EnvID, projID).Scan(&lockedStatus); err != nil {
+		if err := txWorkflow.QueryRowContext(ctx, `SELECT status FROM delivery_projects WHERE environment_id=$1 AND id=$2 FOR UPDATE`, h.EnvID, projID).Scan(&lockedStatus); err != nil {
 			t.Fatal(err)
 		}
 
@@ -969,14 +969,14 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 			kernelErrCh <- txK.Commit()
 		}()
 
-		// Confirm deterministically that txK is blocked specifically on delivery_v2_projects
-		// inside ApplyTargetResultsTx (before touching delivery_v2_plan_items).
-		waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 5*time.Second)
+		// Confirm deterministically that txK is blocked specifically on delivery_projects
+		// inside ApplyTargetResultsTx (before touching delivery_plan_items).
+		waitForLockWaiterOnTable(t, h.DB, "delivery_projects", 5*time.Second)
 
-		// Step 2 of SyncExecution order: acquire delivery_v2_plan_items FOR UPDATE — must NOT deadlock or time out!
+		// Step 2 of SyncExecution order: acquire delivery_plan_items FOR UPDATE — must NOT deadlock or time out!
 		var itemStatus string
-		if err := txWorkflow.QueryRowContext(ctx, `SELECT execution_status FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, projID).Scan(&itemStatus); err != nil {
-			t.Fatalf("delivery_v2_plan_items FOR UPDATE deadlocked or timed out: %v", err)
+		if err := txWorkflow.QueryRowContext(ctx, `SELECT execution_status FROM delivery_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, projID).Scan(&itemStatus); err != nil {
+			t.Fatalf("delivery_plan_items FOR UPDATE deadlocked or timed out: %v", err)
 		}
 		if itemStatus != execution.StatusRunning {
 			t.Fatalf("expected uncommitted itemStatus=running before kernel acquired project lock, got %q", itemStatus)
@@ -1031,7 +1031,7 @@ func TestDeliveryRetrySnapshotPostgres(t *testing.T) {
 			}()
 			waitForLockWaiterOnTable(t, h.DB, "delivery_acceptance_reports", 8*time.Second)
 			var visible string
-			if err := lock.QueryRowContext(ctx, "SELECT status FROM delivery_v2_projects WHERE id=$1", first.ID).Scan(&visible); err != nil {
+			if err := lock.QueryRowContext(ctx, "SELECT status FROM delivery_projects WHERE id=$1", first.ID).Scan(&visible); err != nil {
 				t.Fatal(err)
 			}
 			cancel()

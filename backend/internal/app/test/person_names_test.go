@@ -37,7 +37,7 @@ func TestRecordsShowPersonNamesPostgres(t *testing.T) {
  WITH g AS (INSERT INTO deploy_run_groups(environment_id,id,name,current_version,revision) VALUES ('main','g','组','1','r'))
  INSERT INTO deploy_run_group_versions(environment_id,group_id,version,members,updated_by,updated_at) VALUES ('main','g','1','[]','{li}',now());`)
 	testkit.SeedArtifact(t, s.DB, testkit.Artifact{ID: "package", Env: "main", Name: "nginx", Version: "1", Filename: "nginx.tar", Content: []byte("x"), CreatedBy: zhang})
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_by)
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,selected_services,force_reinstall_services,created_by)
  VALUES ('project','main','年底升级','erp','deploy','accepted','{}','{}','{zhang}');
  INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json,executor,accepted_by)
  VALUES ('report','project','main','erp','deploy','d','{}','张三','li.si');

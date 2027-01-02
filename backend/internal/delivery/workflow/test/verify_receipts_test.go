@@ -13,10 +13,10 @@ import (
 func checkFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run) {
 	t.Helper()
 	h, run, _ := callbackFixture(t)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='verifying',current_step='verify' WHERE id='p';
- UPDATE delivery_v2_plan_items SET check_status='running',check_details='{"totalChecks":1,"checks":[]}',to_version='v1',to_version_id='one' WHERE id='i';
+	planExec(t, h.DB, `UPDATE delivery_projects SET status='verifying',current_step='verify' WHERE id='p';
+ UPDATE delivery_plan_items SET check_status='running',check_details='{"totalChecks":1,"checks":[]}',to_version='v1',to_version_id='one' WHERE id='i';
  INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id,product,last_execution_id)
- SELECT environment_id,service_name,target_key,to_version,to_version_id,'sample',execution_id FROM delivery_v2_plan_items WHERE id='i'`)
+ SELECT environment_id,service_name,target_key,to_version,to_version_id,'sample',execution_id FROM delivery_plan_items WHERE id='i'`)
 	run.ID, run.Kind = "v", execution.KindDeliveryVerify
 	return h, run
 }
@@ -32,7 +32,7 @@ func checkReceipt(env string, index, total int, status string) execution.Termina
 
 func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"startedAt":"2020-05-04T03:02:01.123456Z","totalChecks":2,"checks":[]}' WHERE id='i'`)
+	planExec(t, h.DB, `UPDATE delivery_plan_items SET check_details='{"startedAt":"2020-05-04T03:02:01.123456Z","totalChecks":2,"checks":[]}' WHERE id='i'`)
 	svc, ctx := h.Server.Workflows, t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -53,8 +53,8 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 		var raw []byte
 		if err := tx.QueryRowContext(ctx, `SELECT check_status,check_details,
  (SELECT last_check_status FROM delivery_live_inventory WHERE environment_id=$1 AND service_name='svc' AND target_key='host:h'),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND event_type='item.updated')
- FROM delivery_v2_plan_items WHERE id='i' AND check_details->>'totalChecks'='2'
+ (SELECT count(*) FROM delivery_events WHERE project_id='p' AND event_type='item.updated')
+ FROM delivery_plan_items WHERE id='i' AND check_details->>'totalChecks'='2'
  AND (check_details->>'startedAt')::timestamptz='2020-05-04T03:02:01.123456Z'::timestamptz
  AND (check_details->>'checkedAt')::timestamptz BETWEEN (check_details->>'startedAt')::timestamptz AND clock_timestamp()
  AND check_details#>>'{checks,0,checkIndex}'='0' AND check_details#>>'{checks,1,checkIndex}'='1'`, run.EnvID).Scan(&state, &raw, &inventory, &n); err != nil {
@@ -113,7 +113,7 @@ func TestDeliveryCheckFrozenCountPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_details=$1::jsonb WHERE id='i'`, tc.stored); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_plan_items SET check_details=$1::jsonb WHERE id='i'`, tc.stored); err != nil {
 				t.Fatal(err)
 			}
 			item := checkReceipt(h.EnvID, 0, tc.count, execution.StatusSucceeded)
@@ -122,9 +122,9 @@ func TestDeliveryCheckFrozenCountPostgres(t *testing.T) {
 			}
 			var intact bool
 			if err := tx.QueryRowContext(ctx, `SELECT check_status='running' AND check_details=$1::jsonb
- AND NOT EXISTS (SELECT FROM delivery_v2_events WHERE project_id='p')
+ AND NOT EXISTS (SELECT FROM delivery_events WHERE project_id='p')
  AND NOT EXISTS (SELECT FROM delivery_live_inventory WHERE service_name='svc' AND last_check_at IS NOT NULL)
- FROM delivery_v2_plan_items WHERE id='i'`, tc.stored).Scan(&intact); err != nil || !intact {
+ FROM delivery_plan_items WHERE id='i'`, tc.stored).Scan(&intact); err != nil || !intact {
 				t.Errorf("inconsistent receipts changed plan, inventory or events: intact=%t err=%v", intact, err)
 			}
 		})
@@ -147,8 +147,8 @@ func TestDeliveryCheckReplayPostgres(t *testing.T) {
 		}
 		var evidence string
 		if err := tx.QueryRowContext(ctx, `SELECT jsonb_build_array(check_status,check_details,
- (SELECT count(*) FROM delivery_v2_events WHERE project_id='p'))::text
- FROM delivery_v2_plan_items WHERE id='i'`).Scan(&evidence); err != nil {
+ (SELECT count(*) FROM delivery_events WHERE project_id='p'))::text
+ FROM delivery_plan_items WHERE id='i'`).Scan(&evidence); err != nil {
 			t.Fatal(err)
 		}
 		return evidence
@@ -158,7 +158,7 @@ func TestDeliveryCheckReplayPostgres(t *testing.T) {
 		t.Fatal("replaying an identical check changed the timestamp, result or event count")
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id='p' AND status='passed'`).Scan(&n); err != nil || n != 1 {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_events WHERE project_id='p' AND status='passed'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("events=%d err=%v", n, err)
 	}
 }

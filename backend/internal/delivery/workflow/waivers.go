@@ -74,7 +74,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 		return nil
 	}, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on,
  CASE WHEN id=$4 AND target_kind='host' THEN execution_step_id ELSE '' END, target_key
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND ($3 OR id=$4)
+ FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2 AND ($3 OR id=$4)
  ORDER BY seq,id FOR UPDATE`, envID, projectID, skip, itemID)
 	if err != nil {
 		return nil, nil, err
@@ -137,7 +137,7 @@ func markSkippedDependenciesTx(ctx context.Context, tx *sql.Tx, proj Project, it
 		reasons = append(reasons, reason+warning)
 	}
 	if len(ids) != 0 {
-		if err := writePlanRows(ctx, tx, len(ids), `UPDATE delivery_v2_plan_items i SET reason=q.reason
+		if err := writePlanRows(ctx, tx, len(ids), `UPDATE delivery_plan_items i SET reason=q.reason
  FROM unnest($3::text[],$4::text[]) AS q(id,reason)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id`, proj.EnvID, proj.ID, ids, reasons); err != nil {
 			return nil, err
@@ -211,7 +211,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 			}
 		}
 
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_plan_items
  SET execution_status='skipped', check_status='skipped', waived=true, waive_reason=$3, waived_by=$4, waived_at=now()
  WHERE id=$1 AND project_id=$2 AND environment_id=$5`, planItemID, projectID, reason, actorID, envID); err != nil {
 			return Project{}, err
@@ -235,14 +235,14 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 				}},
 			}
 		}
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_plan_items
  SET waived=true, waive_reason=$3, waived_by=$4, waived_at=now(),
   check_status=CASE WHEN check_status='failed' THEN 'waived' ELSE check_status END
  WHERE id=$1 AND project_id=$2 AND environment_id=$5`, planItemID, projectID, reason, actorID, envID); err != nil {
 			return Project{}, err
 		}
 	}
-	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_step_waivers(
+	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_step_waivers(
  id, project_id, environment_id, step_key, plan_item_id, reason, actor_id, actor_name
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
 		store.UID(), projectID, envID, proj.CurrentStep, planItemID, reason, actorID, actorName,
@@ -264,7 +264,7 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 			if err := lockTerminalProjectRuns(ctx, tx, proj, false); err != nil {
 				return Project{}, err
 			}
-			if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+			if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3,current_step='accept',updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status=$4`, envID, projectID, StatusPendingAcceptance, proj.Status); err != nil {
 				return Project{}, planWriteError()

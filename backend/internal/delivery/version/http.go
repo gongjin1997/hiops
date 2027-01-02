@@ -226,7 +226,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	// network body to refresh a deadline, and follows request cancellation.
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
-	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
+	pv, err := s.ImportManifest(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	_ = rc.SetWriteDeadline(time.Now().Add(httpx.LongTransferTimeout))
 	if err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {

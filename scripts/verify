@@ -338,13 +338,13 @@ assert read(src,q)==read(dst,q), "environment settings"
 q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM env_registries r"
 assert read(src,q)==read(dst,q), "registry settings and scoped ciphertext"
 # Current project state and append-only history must survive.
-for table, order in (("delivery_v2_projects","id"), ("delivery_v2_events","seq")):
+for table, order in (("delivery_projects","id"), ("delivery_events","seq")):
  q=f"SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY {order})) FROM {table} r"
  snapshot=read(src,q)
  assert snapshot and snapshot==read(dst,q), table
 q="""SELECT count(*),count(DISTINCT p.environment_id),count(*) FILTER (WHERE e.event_type='project.created'),
- count(*) FILTER (WHERE e.event_type='project.abandoned') FROM delivery_v2_projects p
- JOIN delivery_v2_events e ON (e.environment_id,e.project_id)=(p.environment_id,p.id)
+ count(*) FILTER (WHERE e.event_type='project.abandoned') FROM delivery_projects p
+ JOIN delivery_events e ON (e.environment_id,e.project_id)=(p.environment_id,p.id)
  WHERE p.product='restore-fixture' AND p.name='恢复测试' AND p.status='abandoned'"""
 assert read(dst,q)=="4|2|2|2", "restored v1 delivery history"
 q="SELECT environment_id,md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM cmdb_topology_nodes t GROUP BY environment_id ORDER BY environment_id"

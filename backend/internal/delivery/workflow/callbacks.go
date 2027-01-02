@@ -101,11 +101,11 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 		return nil
 	}
 	const query = `WITH owner AS MATERIALIZED (
- SELECT id AS pid,product,param_snapshot_id FROM delivery_v2_projects
+ SELECT id AS pid,product,param_snapshot_id FROM delivery_projects
  WHERE environment_id=$1 AND id=$2 AND execution_run_id=$3 AND status IN ('running','failed','stopped') FOR UPDATE
  ), matched AS MATERIALIZED (
  SELECT ` + receiptItemColumns + `,p.product,p.param_snapshot_id
- FROM delivery_v2_plan_items i JOIN owner p ON p.pid=i.project_id
+ FROM delivery_plan_items i JOIN owner p ON p.pid=i.project_id
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
  AND i.execution_step_id=$4 AND i.target_kind=$5 AND i.target_key=$6
  AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
@@ -113,7 +113,7 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
  )
  SELECT m.*, count(*) OVER (),
  CASE WHEN $7 AND count(*) OVER ()=1 AND m.action NOT IN ('skip','check','remove') AND m.param_snapshot_id<>''
- THEN (SELECT digest FROM delivery_v2_param_snapshots ps WHERE ps.id=m.param_snapshot_id
+ THEN (SELECT digest FROM delivery_param_snapshots ps WHERE ps.id=m.param_snapshot_id
  AND ps.project_id=m.project_id AND btrim(ps.digest)<>'' FOR SHARE) END
  FROM matched m`
 	proj := Project{DeliveryProjectItem: DeliveryProjectItem{ID: run.SourceRef, EnvID: run.EnvID}, ExecutionRunID: run.ID}
@@ -169,7 +169,7 @@ func (f *prerequisiteFailures) flush(ctx context.Context, tx *sql.Tx, proj Proje
 	}
 	var complete bool
 	err := tx.QueryRowContext(ctx, `WITH candidates AS (
- SELECT i.id,t.state,t.msg,t.started,t.finished,t.duration,t.ord FROM delivery_v2_plan_items i
+ SELECT i.id,t.state,t.msg,t.started,t.finished,t.duration,t.ord FROM delivery_plan_items i
  JOIN unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::timestamptz[],$10::timestamptz[],$11::bigint[],$12::text[])
   WITH ORDINALITY AS t(step,kind,ref,state,msg,started,finished,duration,service,ord)
  ON i.target_kind=t.kind AND i.target_key=t.ref AND i.service_name=t.service
@@ -183,7 +183,7 @@ func (f *prerequisiteFailures) flush(ctx context.Context, tx *sql.Tx, proj Proje
  SELECT DISTINCT ON (id) id,state,msg,started,finished,duration FROM candidates
  ORDER BY id,(state='failed') DESC,CASE WHEN state='failed' THEN ord ELSE -ord END
 ), written AS (
- UPDATE delivery_v2_plan_items i SET execution_status=s.state,last_error=s.msg,
+ UPDATE delivery_plan_items i SET execution_status=s.state,last_error=s.msg,
         started_at=coalesce(s.started,i.started_at),finished_at=s.finished,duration_ms=s.duration
  FROM selected s WHERE i.id=s.id RETURNING i.id
 )
@@ -221,7 +221,7 @@ func (b *receiptBatch) add(k receiptKey, r planReceipt) {
 }
 
 func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) ([]planChange, error) {
-	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_v2_plan_items i `
+	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_plan_items i `
 	const bind = ` WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
 	return store.Rows(ctx, tx, func(row *sql.Rows, change *planChange) error {

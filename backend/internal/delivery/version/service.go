@@ -36,7 +36,7 @@ type Options struct {
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ProjectAuth  httpx.ProjectAuth
 
-	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
+	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifest (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 }
 
@@ -94,9 +94,9 @@ func (s *Service) openKitRoot() (*os.Root, error) {
 	return root, nil
 }
 
-// ImportManifestV2 streams the sources before starting the publication transaction.
+// ImportManifest streams the sources before starting the publication transaction.
 // Only a complete, verified version and its files can become visible together.
-func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
+func (s *Service) ImportManifest(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
 	source, parsedKey, fe := validateImportPlatformRequest(req)
 	if fe.Any() {
 		return ProductVersion{}, fe.Err()
@@ -128,7 +128,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 
-	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, parsedKey, req.RequireSignature)
+	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifest(rawManifest, parsedKey, req.RequireSignature)
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -216,7 +216,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 
 // Each non-empty manifest section is one COPY on the publishing transaction.
 // Text and JSON travel as text, so the driver never encodes them as bytea.
-func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID string, files []VersionFile) error {
+func (m *Manifest) insertRows(ctx context.Context, tx *sql.Tx, versionID string, files []VersionFile) error {
 	if err := store.CopyRows(ctx, tx, "delivery_version_services", []string{
 		"id", "version_id", "service_name", "app", "tier", "depends_on", "deploy_mode", "template_ref", "template_doc",
 		"artifact_refs", "default_replicas", "default_spec", "deploy_timeout_seconds", "failure_policy", "checks",
@@ -301,9 +301,9 @@ func queryVersions(ctx context.Context, db store.Queryer, page string, args []an
 		// rollbacks. A draft, verify run or manual removal is not a deploy.
 		query += `, active AS (
  SELECT DISTINCT p.id
- FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=` + envArg + ` AND i.to_version_id=p.id AND i.to_version=p.version
+ FROM page p JOIN delivery_plan_items i ON i.environment_id=` + envArg + ` AND i.to_version_id=p.id AND i.to_version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
- JOIN delivery_v2_projects j ON j.id=i.project_id AND j.environment_id=i.environment_id AND j.product=p.product
+ JOIN delivery_projects j ON j.id=i.project_id AND j.environment_id=i.environment_id AND j.product=p.product
  JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.environment_id=j.environment_id AND r.source_ref=j.id
  JOIN exec_steps st ON st.run_id=r.id AND st.id=i.execution_step_id
  WHERE j.status='running' AND j.scenario IN ('deploy','upgrade','scaleOut','rollback')

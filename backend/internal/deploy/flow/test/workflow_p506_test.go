@@ -118,7 +118,7 @@ func TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres(t *testing.T) {
 	// 3) Issue 30b: 2 independent parallel branches (a1->a2 and b1->b2) + wait_acceptance step!
 	// Seed a delivery project in running state first.
 	dpID := store.UID()
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id, environment_id, name, product, scenario, status)
  VALUES($1,$2,'关联交付工程','sample-erp','deploy','running')`, dpID, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres(t *testing.T) {
 		t.Fatalf("AdvanceFlow 3: %v", err)
 	}
 	// D-14: a failed delivery project can still be retried, so dp keeps waiting.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='failed' WHERE id=$1`, dpID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='failed' WHERE id=$1`, dpID); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
@@ -215,7 +215,7 @@ func TestFlowP506BranchIsolationRetryAndWaitAcceptancePostgres(t *testing.T) {
 		t.Fatalf("repeated advances must not repeat the waiting event: %d events", dpEvents)
 	}
 	// Accept referenced delivery project -> dp step succeeds!
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='accepted' WHERE id=$1`, dpID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='accepted' WHERE id=$1`, dpID); err != nil {
 		t.Fatal(err)
 	}
 	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runCreated.ID); err != nil {

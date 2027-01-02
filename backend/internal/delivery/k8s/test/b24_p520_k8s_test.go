@@ -246,8 +246,8 @@ spec:
 
 	// Read the executor's persisted result, not just a second call to the renderer.
 	var planned, snapshotID string
-	if err := h.DB.QueryRowContext(ctx, `SELECT i.render_digest,p.param_snapshot_id FROM delivery_v2_plan_items i
- JOIN delivery_v2_projects p ON p.id=i.project_id WHERE i.project_id=$1 AND i.service_name='web-a'`, pPar.ID).Scan(&planned, &snapshotID); err != nil || snapshotID == "" {
+	if err := h.DB.QueryRowContext(ctx, `SELECT i.render_digest,p.param_snapshot_id FROM delivery_plan_items i
+ JOIN delivery_projects p ON p.id=i.project_id WHERE i.project_id=$1 AND i.service_name='web-a'`, pPar.ID).Scan(&planned, &snapshotID); err != nil || snapshotID == "" {
 		t.Fatalf("plan or frozen parameters missing: %v", err)
 	}
 	applied, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, envID, "b24-prod", "web-a")

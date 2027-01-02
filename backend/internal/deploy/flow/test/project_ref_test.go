@@ -59,7 +59,7 @@ func (f *refFixture) request(label, method, path string, body any, want int) []b
 	if w.Code != want || !json.Valid(raw) {
 		f.t.Fatalf("%s got %d want %d", label, w.Code, want)
 	}
-	if want >= 400 && (bytes.Contains(raw, []byte("PRIVATE_SENTINEL")) || bytes.Contains(raw, []byte("delivery_v2_projects")) || bytes.Contains(raw, []byte("pq:"))) {
+	if want >= 400 && (bytes.Contains(raw, []byte("PRIVATE_SENTINEL")) || bytes.Contains(raw, []byte("delivery_projects")) || bytes.Contains(raw, []byte("pq:"))) {
 		f.t.Fatal("internal text")
 	}
 	if want == 500 && w.Header().Get(httpx.RequestIDHeader) == "" {
@@ -95,7 +95,7 @@ func newRefFixture(t *testing.T) *refFixture {
 		t.Fatal("environment")
 	}
 	f.other = env.ID
-	f.exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	f.exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES('project-001','main','末项工程-Last_100%','EdgeProduct','rollback','accepted'),
  ('current','main','运行工程','sample-erp','deploy','running'),
  ('stale','main','候选工程','sample-erp','deploy','draft'),
@@ -198,11 +198,11 @@ func TestWorkflowDeliveryProjectBindingPostgres(t *testing.T) {
 	if !bytes.Contains(f.request("beforeRemoval", "GET", projectPick+"stale", nil, 200), []byte(`"id":"stale"`)) {
 		t.Fatal("stale selection")
 	}
-	f.exec("DELETE FROM delivery_v2_projects WHERE id='stale'")
+	f.exec("DELETE FROM delivery_projects WHERE id='stale'")
 	f.start("removed", refBody(id, "stale"), 422, 1)
-	f.exec("UPDATE delivery_v2_projects SET status='abandoned' WHERE id='current'")
+	f.exec("UPDATE delivery_projects SET status='abandoned' WHERE id='current'")
 	f.start("abandoned", refBody(id, "current"), 422, 1)
-	f.exec("UPDATE delivery_v2_projects SET status='running' WHERE id='current'")
+	f.exec("UPDATE delivery_projects SET status='running' WHERE id='current'")
 	run := f.start("first", refBody(id, " project-001 "), 201)
 	if !bytes.Equal(run, f.start("first", refBody(id, "project-001"), 200)) {
 		t.Fatal("idempotency")
@@ -225,13 +225,13 @@ func TestWorkflowDeliveryProjectBindingPostgres(t *testing.T) {
 	for _, c := range []struct{ state, reason string }{
 		{"pending_verification", "完成调测"}, {"verify_failed", "调测失败"}, {"stopped", "工程已停止"}, {"pending_acceptance", "工程中验收"},
 	} {
-		f.exec("UPDATE delivery_v2_projects SET status=$1 WHERE id='current'", c.state)
+		f.exec("UPDATE delivery_projects SET status=$1 WHERE id='current'", c.state)
 		f.expectStep(other, "current", "waiting", c.reason)
 	}
 	drop := f.start("drop", refBody(id, "current"), 201)
-	f.exec("UPDATE delivery_v2_projects SET status='abandoned' WHERE id='current'")
+	f.exec("UPDATE delivery_projects SET status='abandoned' WHERE id='current'")
 	f.expectStep(drop, "current", "failed", "已放弃")
-	f.exec("DELETE FROM delivery_v2_projects WHERE id='current'")
+	f.exec("DELETE FROM delivery_projects WHERE id='current'")
 	f.expectStep(other, "current", "failed", "已不存在")
 }
 
@@ -329,14 +329,14 @@ func TestWorkflowDeliveryProjectAuthorityPostgres(t *testing.T) {
 	f.exec(`INSERT INTO iam_tokens(id,name,owner_type,owner_id,token_prefix,token_hash,expires_at)
  VALUES ('ref-test','fixture','user','initial-admin',$1,$2,now()+interval '10 min')`, prefix, digest)
 	f.raceStart("revoked token", "UPDATE iam_tokens SET revoked_at=now() WHERE id='ref-test'", bearer, req, 401)
-	f.raceStart("removed project", "DELETE FROM delivery_v2_projects WHERE id='current'", "", req, 422)
+	f.raceStart("removed project", "DELETE FROM delivery_projects WHERE id='current'", "", req, 422)
 	if f.counts() != [6]int{1, 1, 1, 0, 0, 0} {
 		t.Fatal("waiting start wrote data")
 	}
-	f.exec("ALTER TABLE delivery_v2_projects RENAME TO unavailable_projects")
+	f.exec("ALTER TABLE delivery_projects RENAME TO unavailable_projects")
 	f.start("failure", req, 500)
 	f.template("定义独立于工程", 1)
-	f.exec("ALTER TABLE unavailable_projects RENAME TO delivery_v2_projects")
+	f.exec("ALTER TABLE unavailable_projects RENAME TO delivery_projects")
 	req = refBody(id, "project-001")
 	f.raceStart("revoked session", "DELETE FROM iam_sessions WHERE user_id='initial-admin'", "", req, 401)
 	if v := f.counts(); v != [6]int{2, 2, 2, 0, 0, 0} {

@@ -25,7 +25,7 @@ func readStopTarget(ctx context.Context, q queryRunner, envID, projectID string,
  coalesce((SELECT e.seq FROM exec_events e
  WHERE e.run_id=CASE WHEN p.status='verifying' THEN p.verify_run_id ELSE p.execution_run_id END
  AND e.environment_id=p.environment_id AND e.event_type='run.retried' ORDER BY e.seq DESC LIMIT 1),0)
- FROM delivery_v2_projects p WHERE environment_id=$1 AND id=$2`
+ FROM delivery_projects p WHERE environment_id=$1 AND id=$2`
 	if lock {
 		// We own the run lock. A project writer may itself be waiting
 		// for this run, so don't create a lock cycle.
@@ -158,7 +158,7 @@ func (s *Service) markStoppedTx(ctx context.Context, tx *sql.Tx, before stopTarg
 			return stopChanged()
 		}
 	}
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status='stopped',updated_at=now()
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects SET status='stopped',updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status=$3`, p.EnvID, p.ID, p.Status); err != nil {
 		return planWriteError()
 	}

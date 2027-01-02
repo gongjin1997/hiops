@@ -37,11 +37,11 @@ func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action
 		t.Helper()
 		var data string
 		err := h.DB.QueryRow(`SELECT jsonb_build_array(status, current_step, plan_frozen, param_snapshot_id, execution_run_id, verify_run_id,
- (SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1),
+ (SELECT count(*) FROM delivery_param_snapshots WHERE project_id=$1),
  (SELECT count(*) FROM exec_runs WHERE source_ref=$1),
- (SELECT sum(attempt_count) FROM delivery_v2_plan_items WHERE project_id=$1),
- (SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type IN ('params.snapshot_refreshed','execution.retried')))::text
- FROM delivery_v2_projects WHERE id=$1`, id).Scan(&data)
+ (SELECT sum(attempt_count) FROM delivery_plan_items WHERE project_id=$1),
+ (SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type IN ('params.snapshot_refreshed','execution.retried')))::text
+ FROM delivery_projects WHERE id=$1`, id).Scan(&data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action
 	}()
 	var records string
 	if err := h.DB.QueryRow(`SELECT coalesce(string_agg(record, ''), '') FROM (
- SELECT message || payload::text AS record FROM delivery_v2_events WHERE project_id=$1
+ SELECT message || payload::text AS record FROM delivery_events WHERE project_id=$1
  UNION ALL SELECT detail::text FROM audit_env_events WHERE environment_id=$2
  UNION ALL SELECT detail::text FROM audit_platform_logs
 ) AS records`, id, h.EnvID).Scan(&records); err != nil {
@@ -107,18 +107,18 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters, version.ParamDefinition{
+	kit.Manifest.Parameters = append(kit.Manifest.Parameters, version.ParamDefinition{
 		Key: "LEGACY_LABEL", Scope: "service", Service: "auth-svc", Type: "secret",
 	}, version.ParamDefinition{
 		Key: "SITE_TITLE", Scope: "environment", Type: "string", DefaultValue: "frozen-site-title",
 	}, version.ParamDefinition{
 		Key: "PROTECTED_LABEL", Scope: "service", Service: "auth-svc", Type: "secret", DefaultValue: "frozen-hidden-label",
 	})
-	raw, err := json.Marshal(kit.ManifestV2)
+	raw, err := json.Marshal(kit.Manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(kit.ManifestV2Path, raw, 0600); err != nil {
+	if err := os.WriteFile(kit.ManifestPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var v100 version.ProductVersion
@@ -197,8 +197,8 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	})
 	t.Run("snapshot_missing_after_insert", func(t *testing.T) {
 		planExec(t, h.DB, `CREATE FUNCTION omit_b05() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER omit_b05 BEFORE INSERT ON delivery_v2_param_snapshots FOR EACH ROW EXECUTE FUNCTION omit_b05()`)
-		defer planExec(t, h.DB, "DROP TRIGGER omit_b05 ON delivery_v2_param_snapshots")
+ CREATE TRIGGER omit_b05 BEFORE INSERT ON delivery_param_snapshots FOR EACH ROW EXECUTE FUNCTION omit_b05()`)
+		defer planExec(t, h.DB, "DROP TRIGGER omit_b05 ON delivery_param_snapshots")
 		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
 	})
 	// Break the two reads in the same planning view independently, in this test's private schema.
@@ -223,7 +223,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Fatalf("Case 1: expected 0 exec_runs created on param decrypt failure, got %d err=%v", runCount, err)
 	}
 	var snapshotCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_param_snapshots WHERE project_id=$1`, projFail.ID).Scan(&snapshotCount); err != nil || snapshotCount != 0 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_param_snapshots WHERE project_id=$1`, projFail.ID).Scan(&snapshotCount); err != nil || snapshotCount != 0 {
 		t.Fatalf("Case 1: expected 0 snapshots after rejection, got %d err=%v", snapshotCount, err)
 	}
 
@@ -247,7 +247,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, `SELECT redacted_json::text NOT LIKE '%retained-label%'
  AND redacted_json::text LIKE '%public-label%'
  AND redacted_json::text NOT LIKE '%frozen-hidden-label%'
- AND redacted_json::text LIKE '%frozen-site-title%' FROM delivery_v2_param_snapshots WHERE id=$1`,
+ AND redacted_json::text LIKE '%frozen-site-title%' FROM delivery_param_snapshots WHERE id=$1`,
 		started.ParamSnapshotID).Scan(&protected); err != nil || !protected {
 		t.Errorf("snapshot did not apply version protection by scope: %v", err)
 	}
@@ -295,8 +295,8 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 
 	// Verify snapshot digest matches live inventory param_snapshot_digest.
 	var snapDigest string
-	if err := h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, started.ParamSnapshotID).Scan(&snapDigest); err != nil || snapDigest == "" {
-		t.Fatalf("Case 2: expected snapshot row %s in delivery_v2_param_snapshots, err=%v", started.ParamSnapshotID, err)
+	if err := h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_param_snapshots WHERE id=$1`, started.ParamSnapshotID).Scan(&snapDigest); err != nil || snapDigest == "" {
+		t.Fatalf("Case 2: expected snapshot row %s in delivery_param_snapshots, err=%v", started.ParamSnapshotID, err)
 	}
 	var liveResp struct {
 		Items []site.LiveInventoryEntry `json:"items"`
@@ -399,17 +399,17 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		}
 	}
 	planExec(t, h.DB, `UPDATE exec_targets SET status='failed',external_ref='' WHERE target_key=$2 AND step_id IN
- (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name)
-	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_v2_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name); err != nil {
+ (SELECT execution_step_id FROM delivery_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name)
+	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_steps SET status='failed' WHERE id IN (SELECT execution_step_id FROM delivery_plan_items WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2)`, projRetry.ID, h.Agents[0].Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_runs SET status='failed' WHERE id=(SELECT execution_run_id FROM delivery_v2_projects WHERE id=$1)`, projRetry.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE exec_runs SET status='failed' WHERE id=(SELECT execution_run_id FROM delivery_projects WHERE id=$1)`, projRetry.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2`, projRetry.ID, h.Agents[0].Name); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_plan_items SET execution_status='failed' WHERE project_id=$1 AND service_name='cfg-core' AND target_key=$2`, projRetry.ID, h.Agents[0].Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='failed' WHERE id=$1`, projRetry.ID); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='failed' WHERE id=$1`, projRetry.ID); err != nil {
 		t.Fatal(err)
 	}
 	saveParams("31337")
@@ -475,14 +475,14 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Error("plain snapshot map leaked to JSON")
 	}
 	var oldDig, newDig string
-	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDig)
-	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, retried.ParamSnapshotID).Scan(&newDig)
+	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDig)
+	_ = h.DB.QueryRowContext(ctx, `SELECT digest FROM delivery_param_snapshots WHERE id=$1`, retried.ParamSnapshotID).Scan(&newDig)
 	if oldDig == "" || newDig == "" || oldDig == newDig {
 		t.Fatalf("Case 4: expected distinct non-empty snapshot digests, old=%q new=%q", oldDig, newDig)
 	}
 
 	var evCount int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='params.snapshot_refreshed'
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type='params.snapshot_refreshed'
  AND payload->>'oldDigest'=$2 AND payload->>'newDigest'=$3 AND payload->>'oldSnapshotId'=$4 AND payload->>'newSnapshotId'=$5`,
 		projRetry.ID, oldDig, newDig, oldSnapID, retried.ParamSnapshotID).Scan(&evCount); err != nil || evCount != 1 {
 		t.Fatalf("Case 4: expected retry event containing both old (%s) and new (%s) snapshot digests, got count=%d err=%v", oldDig, newDig, evCount, err)
@@ -608,7 +608,7 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 	var redacted, encrypted, steps string
 	if err := h.DB.QueryRowContext(ctx, `SELECT redacted_json::text,values_enc,
  (SELECT string_agg(input_json::text,'') FROM exec_steps WHERE run_id=$2)
- FROM delivery_v2_param_snapshots WHERE id=$1`, started.ParamSnapshotID, started.ExecutionRunID).Scan(&redacted, &encrypted, &steps); err != nil {
+ FROM delivery_param_snapshots WHERE id=$1`, started.ParamSnapshotID, started.ExecutionRunID).Scan(&redacted, &encrypted, &steps); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(encrypted, "sealed:") || strings.Contains(encrypted+redacted+steps, "private-") || strings.Contains(steps, "environment-") {
@@ -677,7 +677,7 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 		t.Fatal("a snapshot ID from another environment must not resolve")
 	}
 	var sealed, digest string
-	if err := h.DB.QueryRowContext(t.Context(), "SELECT values_enc,digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", ref, id).Scan(&sealed, &digest); err != nil {
+	if err := h.DB.QueryRowContext(t.Context(), "SELECT values_enc,digest FROM delivery_param_snapshots WHERE id=$1 AND project_id=$2", ref, id).Scan(&sealed, &digest); err != nil {
 		t.Fatal(err)
 	}
 	load := func() (workflow.ParamSnapshot, error) {
@@ -699,14 +699,14 @@ func TestDeliveryFrozenValuesPostgres(t *testing.T) {
 		{"different-digest", sealed, strings.Repeat("1", 64)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			planExec(t, h.DB, "UPDATE delivery_v2_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, tc.values, tc.digest)
+			planExec(t, h.DB, "UPDATE delivery_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, tc.values, tc.digest)
 			if _, err := load(); err == nil || strings.Contains(err.Error(), "fixture-marker") {
 				t.Error("dispatch accepted or exposed invalid inputs")
 			}
 			checkB05Rejection(t, h, id, "verify", map[string]any{}, "params_unavailable", "fixture-marker", sealed)
 		})
 	}
-	planExec(t, h.DB, "UPDATE delivery_v2_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, sealed, digest)
+	planExec(t, h.DB, "UPDATE delivery_param_snapshots SET values_enc=$2,digest=$3 WHERE id=$1", ref, sealed, digest)
 	checkEmpty()
 	p = verifyAndWaitSettled(t, h, id, 20*time.Second)
 	if p.ParamSnapshotID != ref || !p.Summary.CanAccept || p.Summary.ChecksPassed != 1 {
@@ -727,7 +727,7 @@ func readStoredSnapshot(ctx context.Context, db *sql.DB, key, envID, id string) 
 	var snap workflow.ParamSnapshot
 	var enc string
 	if err := db.QueryRowContext(ctx, `SELECT s.id,s.digest,s.values_enc
- FROM delivery_v2_param_snapshots s JOIN delivery_v2_projects p ON p.id=s.project_id
+ FROM delivery_param_snapshots s JOIN delivery_projects p ON p.id=s.project_id
  WHERE p.environment_id=$1 AND s.id=$2`, envID, id).Scan(&snap.ID, &snap.Digest, &enc); err != nil {
 		return workflow.ParamSnapshot{}, err
 	}

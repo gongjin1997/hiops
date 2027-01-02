@@ -28,12 +28,12 @@ type resolutionTarget struct {
 func (item resolutionItem) target(ctx context.Context, q queryRunner, lock bool) (resolutionTarget, error) {
 	query := `WITH targets AS (` + planReceiptTargets + `), pending AS (` + pendingPrerequisiteTargets + `)
  SELECT coalesce(x.id,t.id),coalesce(x.stage_id,t.step_id),i.attempt_count,coalesce(x.attempt_count,t.attempt_count)
- FROM delivery_v2_plan_items i
+ FROM delivery_plan_items i
  JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
     AND t.target_kind=i.target_kind AND t.target_key=i.target_key AND t.service_name=i.service_name
  LEFT JOIN pending x ON x.script_id=t.step_id AND x.run_id=t.run_id
     AND x.target_kind=t.target_kind AND x.target_key=t.target_key AND x.service_name=t.service_name
- JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id AND p.execution_run_id=i.execution_id
+ JOIN delivery_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id AND p.execution_run_id=i.execution_id
  WHERE i.id=$4 AND i.environment_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND i.target_kind=$8 AND p.status NOT IN ('accepted','abandoned','verifying')`
 	if lock {
@@ -76,7 +76,7 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode st
 	}
 	var before Project
 	err := s.DB.QueryRowContext(ctx, `SELECT p.status,p.current_step,p.execution_run_id,p.verify_run_id,i.execution_id,i.execution_step_id,i.service_name,i.target_key,i.target_kind
- FROM delivery_v2_projects p JOIN delivery_v2_plan_items i ON i.environment_id=p.environment_id AND i.project_id=p.id
+ FROM delivery_projects p JOIN delivery_plan_items i ON i.environment_id=p.environment_id AND i.project_id=p.id
  WHERE p.environment_id=$1 AND p.id=$2 AND i.id=$3`, envID, projectID, item.id).Scan(
 		&before.Status, &before.CurrentStep, &before.ExecutionRunID, &before.VerifyRunID, &item.run, &item.step, &item.service, &item.key, &item.kind)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -175,7 +175,7 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 	// Resolving a prerequisite can put the kernel back in motion. Do not
 	// leave an active script on a failed project with a new Start button.
 	if proj.Status == StatusFailed && (run.Status == execution.StatusRunning || run.Status == execution.StatusPending) {
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step='deploy_run',updated_at=now()
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects SET status=$3,current_step='deploy_run',updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, StatusRunning, proj.Status, run.ID); err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func (s *Service) finishResolutionTx(ctx context.Context, tx *sql.Tx, proj *Proj
 		return err
 	}
 	status, step := summary.afterDeployment()
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects SET status=$3,current_step=$6,updated_at=now()
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects SET status=$3,current_step=$6,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND status=$4 AND execution_run_id=$5`, proj.EnvID, proj.ID, status, proj.Status, run.ID, step); err != nil {
 		return err
 	}

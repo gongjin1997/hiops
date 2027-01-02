@@ -232,7 +232,7 @@ func TestD29ProjectRejectsUnknownFieldsPostgres(t *testing.T) {
 func TestAcceptanceReportImmutablePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id, environment_id, name, product, scenario, status)
  VALUES('p-imm','main','imm-proj','sample-erp','deploy','accepted')`); err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +743,7 @@ func TestFullPlanRequiresAllHostsPostgres(t *testing.T) {
 		}
 	}
 	var stored int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$1`, project.ID).Scan(&stored); err != nil || stored != 0 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_plan_items WHERE project_id=$1`, project.ID).Scan(&stored); err != nil || stored != 0 {
 		t.Fatalf("stored %d items on incomplete draft: %v", stored, err)
 	}
 	partial := makeRegressionPlan(t, h, pv, "指定一个服务", "deploy", "cfg-core")
@@ -1053,20 +1053,20 @@ func setupLedger(t *testing.T) *ledgerFixture {
 	}
 	f.other = env.ID
 	// Reports 221..002 deliberately share a timestamp down to the microsecond.
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  SELECT 'project-'||lpad(i::text,3,'0'),'main',
  CASE WHEN i=1 THEN '末项工程-Last_100%' ELSE '工程-'||i END,
  CASE WHEN i=1 THEN 'EdgeProduct' ELSE 'Product' END,
  CASE WHEN i=1 THEN 'rollback' ELSE 'deploy' END,'accepted'
  FROM generate_series(1,221) i`)
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES('project-other',$1,'另一环境工程','OtherProduct','upgrade','accepted')`, f.other)
 	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,version,scenario,report_digest,plan_digest,accepted_at,accepted_by,snapshot_json)
  SELECT replace(id,'project-','report-'),id,environment_id,product,CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END,
  scenario,repeat('e',64),repeat('b',64),
  CASE id WHEN 'project-other' THEN '2026-12-03T00:00:00Z'::timestamptz WHEN 'project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,'ledgerFixture',
  CASE WHEN scenario='rollback' THEN '{"rollbackVersions":[{"version":"old-only"}]}'::jsonb ELSE '{}'::jsonb END
- FROM delivery_v2_projects WHERE id LIKE 'project-%'`)
+ FROM delivery_projects WHERE id LIKE 'project-%'`)
 	return f
 }
 
@@ -1214,7 +1214,7 @@ func TestLedgerCursorPostgres(t *testing.T) {
 		}
 	}
 	// A later acceptance may precede the boundary, without shifting existing pages.
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('new','main','new','Product','deploy','accepted');
+	f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status) VALUES('new','main','new','Product','deploy','accepted');
  INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json,accepted_at)
  VALUES('new','new','main','Product','deploy','new','{}','2026-12-04T00:00:00Z')`)
 	if p := f.page("", envLedgerPath+q+"&cursor="+c); len(p.Items) != 10 || p.Items[0].ID != "report-211" {
@@ -1261,7 +1261,7 @@ func TestLedgerNullPostgres(t *testing.T) {
 		t.Fatalf("未签字回滚报告的时间错误: %+v", page.Items)
 	}
 	// 同一现场的台账可汇总多个环境，本环境列表不能带入其他环境的验收结果。
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('remote',$1,'other','different','deploy','accepted')`, f.other)
+	f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status) VALUES('remote',$1,'other','different','deploy','accepted')`, f.other)
 	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('remote','remote',$1,'different','deploy','digest','{}')`, f.other)
 	if p := f.page("", envLedgerPath+"?product=different"); len(p.Items) != 0 {
 		t.Fatal("台账关联了其他环境的工程")
@@ -1299,7 +1299,7 @@ func TestProjectStageSummaryPostgres(t *testing.T) {
 		{"upgrade", "not-in-scenario", "failed", "", 0, 4},
 	}
 	for i, c := range cases {
-		f.sql(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, current_step, status)
+		f.sql(`INSERT INTO delivery_projects(id, environment_id, name, product, scenario, current_step, status)
      VALUES($1,'main','stage-check-' || $1,'demo',$2,$3,$4)`, fmt.Sprintf("stage-%d", i), c.scenario, c.step, c.status)
 	}
 	var page workflow.DeliveryProjectPage
@@ -1322,9 +1322,9 @@ func TestProjectStageSummaryPostgres(t *testing.T) {
 func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	f := setupLedger(t)
 	const path = candidatesPath + "?limit=200"
-	f.sql(`UPDATE delivery_v2_projects SET target_version_id='version-1'`)
+	f.sql(`UPDATE delivery_projects SET target_version_id='version-1'`)
 	before := f.read("summary", path, http.StatusOK)
-	f.sql(`UPDATE delivery_v2_projects SET description=repeat('detail',128),
+	f.sql(`UPDATE delivery_projects SET description=repeat('detail',128),
  selected_services=ARRAY['web','db'], force_reinstall_services=ARRAY['web'],
  plan_digest='plan', param_snapshot_id='snapshot'`)
 	after := f.read("summary-after-change", path, http.StatusOK)
@@ -1374,7 +1374,7 @@ func TestProductNamePostgres(t *testing.T) {
 	if len(report.Items) != 1 || report.Items[0].ID != "report-001" || report.Items[0].ProductName != "订单中心" {
 		t.Fatalf("search ledger by product name: %+v", report.Items)
 	}
-	f.sql(`UPDATE delivery_v2_projects SET target_version_id='edge-old' WHERE id='project-001'`)
+	f.sql(`UPDATE delivery_projects SET target_version_id='edge-old' WHERE id='project-001'`)
 	search("旧名称")
 	var detail workflow.Project
 	raw := f.read("detail", candidatesPath+"/project-001", 200)
@@ -1390,7 +1390,7 @@ func TestProjectOverviewPostgres(t *testing.T) {
 	f := setupLedger(t)
 	const path = "/api/v1/environments/main/delivery/project-overview"
 	// 最近八个工程之外也有运行和停止的工程。更新时间相差一微秒，完全相同时按创建时间、编号稳定排序。
-	f.sql(`UPDATE delivery_v2_projects SET
+	f.sql(`UPDATE delivery_projects SET
  status=CASE id WHEN 'project-002' THEN 'running' WHEN 'project-003' THEN 'verifying' WHEN 'project-004' THEN 'stopped' WHEN 'project-other' THEN 'running' ELSE 'accepted' END,
  created_at=CASE WHEN id='project-005' THEN '2026-11-01'::timestamptz ELSE '2026-10-01'::timestamptz END,
  updated_at=CASE id WHEN 'project-other' THEN '2026-12-31'::timestamptz WHEN 'project-001' THEN '2026-12-01T00:00:00.123457Z'::timestamptz ELSE '2026-12-01T00:00:00.123456Z'::timestamptz END`)
@@ -1425,7 +1425,7 @@ func TestProjectOverviewPostgres(t *testing.T) {
 
 func TestProjectInProgressPagesPostgres(t *testing.T) {
 	f := setupLedger(t)
-	f.sql(`UPDATE delivery_v2_projects SET scenario='deploy', status=CASE id
+	f.sql(`UPDATE delivery_projects SET scenario='deploy', status=CASE id
  WHEN 'project-002' THEN 'running' WHEN 'project-003' THEN 'verifying' WHEN 'project-004' THEN 'stopped'
  WHEN 'project-other' THEN 'running' ELSE 'accepted' END, created_at='2026-11-01'::timestamptz`)
 	const active = candidatesPath + "?q=PrOjEcT-&scenario=deploy&status=in_progress&limit=1"
@@ -1448,7 +1448,7 @@ func TestProjectInProgressPagesPostgres(t *testing.T) {
 
 func TestProjectNumberedPagesPostgres(t *testing.T) {
 	f := setupLedger(t)
-	f.sql(`UPDATE delivery_v2_projects SET scenario='deploy',status=CASE WHEN id<'project-101' THEN 'running' ELSE 'verifying' END,created_at='2026-11-01'::timestamptz`)
+	f.sql(`UPDATE delivery_projects SET scenario='deploy',status=CASE WHEN id<'project-101' THEN 'running' ELSE 'verifying' END,created_at='2026-11-01'::timestamptz`)
 	type page struct {
 		Items      []workflow.DeliveryProjectItem
 		Total      *int
@@ -1481,7 +1481,7 @@ func TestProjectNumberedPagesPostgres(t *testing.T) {
 
 func TestProjectCandidatesPagingPostgres(t *testing.T) {
 	f := setupLedger(t)
-	f.sql(`UPDATE delivery_v2_projects SET created_at=CASE WHEN id='project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,
+	f.sql(`UPDATE delivery_projects SET created_at=CASE WHEN id='project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,
  target_version=CASE WHEN id='project-001' THEN 'EdgeVersion' ELSE '2.0' END`)
 	first := f.candidates("first", candidatesPath+"?limit=100")
 	mid := f.candidates("middle", candidatesPath+"?limit=100&cursor="+first.NextCursor)
@@ -1540,7 +1540,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			t.Fatal("filter")
 		}
 	}
-	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,created_at) VALUES ('late','main','new','Product','deploy','accepted','2026-12-03T00:00:00Z')`)
+	f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,created_at) VALUES ('late','main','new','Product','deploy','accepted','2026-12-03T00:00:00Z')`)
 	if p := f.candidates("later", candidatesPath+"?limit=100&cursor="+first.NextCursor); p.Items[0].ID != "project-121" || p.NextCursor != mid.NextCursor {
 		t.Fatal("boundary shifted")
 	}
@@ -1579,7 +1579,7 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 	f.read("revoked", candidatesPath+"?cursor="+next, 404)
 	f.sql(`INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','reader2','read')`)
 	f.read("", candidatesPath+"?cursor="+next, 200)
-	f.sql("ALTER TABLE delivery_v2_projects RENAME TO unavailable_projects")
+	f.sql("ALTER TABLE delivery_projects RENAME TO unavailable_projects")
 	f.read("failure", candidatesPath, 500)
 	t.Log("evidence viewer, switched actor, changed environment, cursor, revoked membership and restoration")
 }
@@ -1602,13 +1602,13 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
+			f.sql(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES ($1,'main',$1,'example','deploy','running',$2)`, phase, run.ID)
 			targets := run.Steps[1].Targets
 			if len(targets) != 1 || targets[0].TargetKind != execution.TargetExternal || targets[0].TargetKey != "control:serve" || targets[0].ServiceName != "app" {
 				t.Fatal("下游执行目标与计划实例不一致")
 			}
-			f.sql(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_kind,target_key,action,execution_id,execution_step_id)
+			f.sql(`INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_kind,target_key,action,execution_id,execution_step_id)
  VALUES($1,$1,'main','app','external','control:serve','install',$2,$3)`, phase, run.ID, run.Steps[1].ID)
 			f.sql(`UPDATE exec_steps SET status=$2 WHERE id=$1`, run.Steps[0].ID, phase)
 			f.sql(`UPDATE exec_targets SET status='failed', attempt_count=max_attempts WHERE step_id=$1`, run.Steps[0].ID)
@@ -1616,7 +1616,7 @@ func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			var status, reason string
-			if err := f.db.QueryRowContext(ctx, `SELECT execution_status,last_error FROM delivery_v2_plan_items WHERE id=$1`, phase).Scan(&status, &reason); err != nil {
+			if err := f.db.QueryRowContext(ctx, `SELECT execution_status,last_error FROM delivery_plan_items WHERE id=$1`, phase).Scan(&status, &reason); err != nil {
 				t.Fatal(err)
 			}
 			if status != execution.StatusCancelled || !strings.Contains(reason, "启动缓存") || !strings.Contains(reason, "失败") {
@@ -1678,7 +1678,7 @@ func (e *d4RecordingExecutor) Cancel(_ context.Context, _ execution.CancelReques
 //   - GroupPlanItemsForExecution preserves M1->M2->M3 barriers even when dependsOn is declared;
 //   - M1 and M2 run sequentially and fail-fast;
 //   - M3 runs in parallel after M2; failing one M3 service cancels ONLY its dependent M3 service
-//     (recording predecessor name & failure reason on delivery_v2_plan_items) while unrelated M3 siblings SUCCEED;
+//     (recording predecessor name & failure reason on delivery_plan_items) while unrelated M3 siblings SUCCEED;
 //   - Rollback executes strictly reversed M3->M2->M1 with reversed intra-tier dependency order.
 func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T) {
 	ctx := t.Context()
@@ -1725,7 +1725,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{Name: "m1-db", Tier: "M1"},
 	}
 
-	product := version.ManifestV2{FormatVersion: 2, Product: "d4-prod", Version: "1.0.0", Services: services}
+	product := version.Manifest{FormatVersion: 2, Product: "d4-prod", Version: "1.0.0", Services: services}
 	for i := range services {
 		services[i].DeployMode = "host"
 		name := services[i].Name
@@ -1735,7 +1735,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, _, err := version.ParseAndValidateManifestV2(data, nil, false)
+	m, _, _, err := version.ParseAndValidateManifest(data, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1788,11 +1788,11 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		for _, st := range run.Steps {
 			stepIDBySvc[st.Name] = st.ID
 		}
-		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
+		planExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID)
 		h.BindReceiptSnapshot(projID)
 		for _, it := range items {
-			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
+			planExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,
 				it.ID, projID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Tier, run.ID, stepIDBySvc[it.ServiceName])
 		}
@@ -1817,7 +1817,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		}
 		statusBySvc := map[string]string{}
 		errBySvc := map[string]string{}
-		rows, err := h.DB.QueryContext(ctx, `SELECT service_name, execution_status, coalesce(last_error,'') FROM delivery_v2_plan_items WHERE project_id=$1`, projID)
+		rows, err := h.DB.QueryContext(ctx, `SELECT service_name, execution_status, coalesce(last_error,'') FROM delivery_plan_items WHERE project_id=$1`, projID)
 		if err != nil {
 			t.Fatal(err)
 		}

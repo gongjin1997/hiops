@@ -129,8 +129,8 @@ func (s *ServiceSpec) files() [3]fileRef {
 	return [3]fileRef{{"sql", s.SQLFile}, {"sql_rollback", s.SQLRollbackFile}, {"container_manifest", s.ContainerManifest}}
 }
 
-// ManifestV2 is the version-2 delivery manifest format (方案 5.8, P5-16).
-type ManifestV2 struct {
+// Manifest is the version-2 delivery manifest format (方案 5.8, P5-16).
+type Manifest struct {
 	FormatVersion int               `json:"formatVersion"`
 	Product       string            `json:"product"`
 	Name          string            `json:"name"`

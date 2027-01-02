@@ -105,7 +105,7 @@ func (sc ScriptEntry) uses(key string) bool {
 
 // Stage a shared install script once for the entire release. A script embedded
 // in a template uses the same storage path and is removed from the template.
-func (m *ManifestV2) stageScripts(ctx context.Context, root *os.Root, batch *artifact.Batch) error {
+func (m *Manifest) stageScripts(ctx context.Context, root *os.Root, batch *artifact.Batch) error {
 	type input struct {
 		file   artifact.File
 		params *scriptParams

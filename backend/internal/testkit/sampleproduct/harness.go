@@ -411,9 +411,9 @@ func (h *ClusterHarness) WaitJobWithin(id string, timeout time.Duration) executi
 func (h *ClusterHarness) BindReceiptSnapshot(project string) {
 	h.T.Helper()
 	_, err := h.DB.ExecContext(h.T.Context(), `WITH snapshot AS (
- INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc)
+ INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc)
  VALUES($1,$1,'frozen','fixture') RETURNING id,project_id
- ) UPDATE delivery_v2_projects p SET param_snapshot_id=s.id FROM snapshot s WHERE p.id=s.project_id`, project)
+ ) UPDATE delivery_projects p SET param_snapshot_id=s.id FROM snapshot s WHERE p.id=s.project_id`, project)
 	if err != nil {
 		h.T.Fatal(err)
 	}

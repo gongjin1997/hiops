@@ -17,15 +17,15 @@ func TestVersionParameterDefaultsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.ManifestV2.Parameters = append(v.ManifestV2.Parameters,
+	v.Manifest.Parameters = append(v.Manifest.Parameters,
 		version.ParamDefinition{Key: "BY_TYPE", Type: "secret", Scope: "environment", DefaultValue: "type-example"},
 		version.ParamDefinition{Key: "BY_FLAG", Type: "string", Scope: "service", Service: "order-api", Sensitive: true, DefaultValue: "flag-example"},
 	)
-	raw, err := json.Marshal(v.ManifestV2)
+	raw, err := json.Marshal(v.Manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(v.ManifestV2Path, raw, 0600); err != nil {
+	if err := os.WriteFile(v.ManifestPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {

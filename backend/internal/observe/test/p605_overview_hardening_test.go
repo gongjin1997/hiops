@@ -79,10 +79,10 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	// 1. Two in-flight projects on the same version deploying disjoint services A and B.
 	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
  VALUES('shared-version','shared-product','1.0.0',repeat('f',64))`)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
  ('p604-a',$1,'项目甲','shared-product','deploy','planned','precheck','shared-version'),
  ('p604-b',$1,'项目乙','shared-product','deploy','planned','precheck','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
  ('item-a','p604-a',$1,'service-a','host-a','install','shared-version'),
  ('item-b','p604-b',$1,'service-b','host-b','install','shared-version')`, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
@@ -105,9 +105,9 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 2. A sealed (accepted) project on service-a must NOT block unique usable routing to p604-a.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
  VALUES('p604-a-done',$1,'项目甲已验收','shared-product','deploy','accepted','accept','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
  VALUES('item-a-done','p604-a-done',$1,'service-a','host-a','install','shared-version')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || out.Items[0].ProjectID != "p604-a" {
@@ -115,9 +115,9 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 3. A second active project on service-a creates ambiguity -> must NOT guess ProjectID.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id)
  VALUES('p604-a2',$1,'项目甲二','shared-product','deploy','planned','precheck','shared-version')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id)
  VALUES('item-a2','p604-a2',$1,'service-a','host-a2','install','shared-version')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || out.Items[0].PrecheckID != "expired-a" || out.Items[0].ProjectID != "" {
@@ -188,10 +188,10 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 6. Scoped failed precheck on service-x is NOT shadowed by a disjoint passing run on service-y in /metrics/business.
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
  ('p-fail-x',$1,'项目X','fail-prod','deploy','planned','precheck','fail-ver'),
  ('p-pass-y',$1,'项目Y','fail-prod','deploy','planned','precheck','fail-ver')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
  ('item-fx','p-fail-x',$1,'svc-x','host-x','install','fail-ver'),
  ('item-py','p-pass-y',$1,'svc-y','host-y','install','fail-ver')`, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services) VALUES
@@ -212,9 +212,9 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 自动回滚的每个实际版本各自保留待办。其他工程恰好检查同版整版时，不改变它们。
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+	u01Exec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES('back',$1,'实例回退','fail-prod','rollback','planned','precheck')`, env)
-	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
+	u01Exec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
  ('back-x','back',$1,'svc-x','host-x','rollback','fail-ver'),
  ('back-y','back',$1,'svc-y','host-y','rollback','old-ver')`, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id) VALUES

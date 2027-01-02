@@ -268,10 +268,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	for _, f := range []struct{ id, env, product string }{
 		{"wrong-env", "main", "preview-product"}, {"wrong-product", h.EnvID, "another-product"},
 	} {
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES($1,$2,$1,$3,'deploy','draft')`, f.id, f.env, f.product); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status) VALUES($1,$2,$1,$3,'deploy','draft')`, f.id, f.env, f.product); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc)
  VALUES($1,$1,'sample','sealed:unreadable')`, f.id); err != nil {
 			t.Fatal(err)
 		}
@@ -351,7 +351,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if err != nil || persisted.Content != previewSource {
 		t.Fatal("preview changed source")
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status)
  VALUES('owner',$1,'old inputs','preview-product','deploy','draft')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
  VALUES($1,'owner',$2,$3,$4)`, id, digest, encoded, string(raw)); err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +406,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	for _, cause := range []string{"empty-digest", "wrong-digest", "unsealed", "missing-metadata"} {
 		ref := "unavailable-" + cause
 		saveSnapshot(ref, values, entries)
-		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_param_snapshots SET
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_param_snapshots SET
  digest=CASE $2::text WHEN 'empty-digest' THEN '' WHEN 'wrong-digest' THEN repeat('0',64) ELSE digest END,
  values_enc=CASE WHEN $2='unsealed' THEN '{}' ELSE values_enc END,
  redacted_json=CASE WHEN $2='missing-metadata' THEN 'null'::jsonb ELSE redacted_json END

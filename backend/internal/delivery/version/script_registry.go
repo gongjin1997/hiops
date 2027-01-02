@@ -200,7 +200,7 @@ func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, u
 	}
 }
 
-func (m *ManifestV2) validateScriptRules() error {
+func (m *Manifest) validateScriptRules() error {
 	pv := ProductVersion{Product: m.Product, Version: m.Version}
 	for _, sc := range m.Scripts {
 		req := scriptRequest(pv, sc, ComputeScriptParamRules(sc, m.Parameters), "")

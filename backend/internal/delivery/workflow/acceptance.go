@@ -113,7 +113,7 @@ func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []
 	var matched int
 	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (
  SELECT t.id FROM unnest($1::text[],$2::text[]) AS planned(id,step_key)
- JOIN delivery_v2_plan_items i ON i.id=planned.id AND i.environment_id=$3 AND i.project_id=$4
+ JOIN delivery_plan_items i ON i.id=planned.id AND i.environment_id=$3 AND i.project_id=$4
  JOIN exec_runs r ON r.id=i.execution_id AND r.environment_id=i.environment_id AND r.source_ref=i.project_id
  JOIN exec_steps s ON s.id=i.execution_step_id AND s.run_id=r.id AND s.step_key=planned.step_key
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id
@@ -167,7 +167,7 @@ func lockReportManifests(ctx context.Context, tx *sql.Tx, product string, ids pq
 		if err := rows.Scan(&id, &v.version, &v.digest, &raw); err != nil {
 			return err
 		}
-		var m version.ManifestV2
+		var m version.Manifest
 		if v.version == "" || !validSHA256(v.digest) || json.Unmarshal(raw, &m) != nil || m.FormatVersion != 2 ||
 			strings.TrimSpace(m.Product) != product || strings.TrimSpace(m.Version) != v.version {
 			return reportEvidenceError()

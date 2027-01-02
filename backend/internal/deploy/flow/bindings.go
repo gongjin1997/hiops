@@ -213,7 +213,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 		}
 		found[id] = true
 		return nil
-	}, `SELECT id FROM delivery_v2_projects WHERE environment_id=$1 AND id=ANY($2::text[]) AND status<>'abandoned' ORDER BY id FOR SHARE`, env, pq.Array(ids)); err != nil {
+	}, `SELECT id FROM delivery_projects WHERE environment_id=$1 AND id=ANY($2::text[]) AND status<>'abandoned' ORDER BY id FOR SHARE`, env, pq.Array(ids)); err != nil {
 		return err
 	}
 	var fe httpx.FieldErrors

@@ -464,8 +464,8 @@ func (s *Service) projectEventPosition(ctx context.Context, envID, projectID str
 	var status string
 	var last int64
 	err := s.DB.QueryRowContext(ctx, `SELECT p.status, coalesce((
- SELECT seq FROM delivery_v2_events WHERE project_id=p.id AND environment_id=p.environment_id ORDER BY seq DESC LIMIT 1
- ),0) FROM delivery_v2_projects p WHERE p.environment_id=$1 AND p.id=$2`, envID, projectID).Scan(&status, &last)
+ SELECT seq FROM delivery_events WHERE project_id=p.id AND environment_id=p.environment_id ORDER BY seq DESC LIMIT 1
+ ),0) FROM delivery_projects p WHERE p.environment_id=$1 AND p.id=$2`, envID, projectID).Scan(&status, &last)
 	return status, last, err
 }
 

@@ -35,10 +35,10 @@ func outdatedServicesTx(ctx context.Context, tx *sql.Tx, view *SitePlanView) ([]
  SELECT DISTINCT l.service_name,l.target_kind,l.version_id,l.common_version,s.created_at AS at
  FROM live l
  JOIN exec_runs x ON x.environment_id=l.environment_id AND x.id=l.last_execution_id AND x.kind='delivery_plan'
- JOIN delivery_v2_projects p ON p.environment_id=l.environment_id AND p.id=x.source_ref AND p.product=l.product
- JOIN delivery_v2_plan_items i ON i.environment_id=l.environment_id AND i.project_id=p.id AND i.execution_id=x.id
+ JOIN delivery_projects p ON p.environment_id=l.environment_id AND p.id=x.source_ref AND p.product=l.product
+ JOIN delivery_plan_items i ON i.environment_id=l.environment_id AND i.project_id=p.id AND i.execution_id=x.id
   AND i.service_name=l.service_name AND i.target_kind=l.target_kind AND i.target_key=l.target_key AND i.to_version_id=l.version_id
- JOIN delivery_v2_param_snapshots s ON s.project_id=p.id AND s.id=i.param_snapshot_id AND s.digest=l.param_snapshot_digest
+ JOIN delivery_param_snapshots s ON s.project_id=p.id AND s.id=i.param_snapshot_id AND s.digest=l.param_snapshot_digest
  WHERE l.param_snapshot_digest<>'' AND ($3='' OR (l.common_version=$3 AND (l.service_name,l.target_kind)
   IN (SELECT * FROM unnest($4::text[],$5::text[]))))
 ), changed AS (

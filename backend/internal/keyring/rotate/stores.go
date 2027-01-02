@@ -95,7 +95,7 @@ var sealedColumns = []sealedColumn{
 		owner: func(_ string, c []string) string { return site.ParamSecretOwner(c[1], c[2], c[3], c[4], c[5]) },
 	},
 	{
-		name: "delivery_v2_param_snapshots.values_enc", table: "delivery_v2_param_snapshots", id: []string{"id"}, value: "values_enc", text: sealedText,
+		name: "delivery_param_snapshots.values_enc", table: "delivery_param_snapshots", id: []string{"id"}, value: "values_enc", text: sealedText,
 		owner: func(_ string, c []string) string { return site.SnapshotSecretOwner(c[0]) },
 	},
 	{

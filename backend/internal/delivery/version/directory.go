@@ -72,7 +72,7 @@ func (s *Service) directoryManifest(ctx context.Context, root *os.Root, dir stri
 	if err != nil || len(entries) == 0 {
 		return nil, httpx.Rejection("版本目录为空或不可读，请按服务创建子目录")
 	}
-	m := ManifestV2{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
+	m := Manifest{FormatVersion: 2, Product: product, Name: product, Version: release, Artifactory: []ArtifactEntry{}}
 	files := directoryFiles{ctx: ctx, root: root, scripts: map[string]string{}}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && (entry.Name() == directoryTemplate || entry.Name() == "install.sh") {
@@ -135,7 +135,7 @@ type directoryFiles struct {
 	scripts map[string]string
 }
 
-func (m *ManifestV2) addDirectoryScript(files *directoryFiles, name, key string) error {
+func (m *Manifest) addDirectoryScript(files *directoryFiles, name, key string) error {
 	if _, seen := files.scripts[key]; !seen {
 		_, digest, err := (ArtifactEntry{Path: key}).inspect(files.ctx, files.root, make([]byte, artifactBufferSize))
 		if err != nil {
@@ -148,7 +148,7 @@ func (m *ManifestV2) addDirectoryScript(files *directoryFiles, name, key string)
 	return nil
 }
 
-func (m *ManifestV2) addServiceFiles(files *directoryFiles, name string, items []fs.DirEntry) error {
+func (m *Manifest) addServiceFiles(files *directoryFiles, name string, items []fs.DirEntry) error {
 	service := ServiceSpec{Name: name, App: m.Product}
 	reject := func(reason string) error {
 		return httpx.Rejection(fmt.Sprintf("服务 %s，%s。可整理目录或改用 manifest-v2.json", name, reason))

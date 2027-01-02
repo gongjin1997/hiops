@@ -51,17 +51,17 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(built.ProductDir, "package.json")); !os.IsNotExist(err) {
 			t.Fatalf("unexpected secondary manifest: %v", err)
 		}
-		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.ManifestV2.Connections}, built.ManifestV2.Services[0]); !ok || conn.Name != "erp" {
+		if conn, ok := version.ResolveServiceConnection(version.ProductVersion{Connections: built.Manifest.Connections}, built.Manifest.Services[0]); !ok || conn.Name != "erp" {
 			t.Fatal("missing sample database connection")
 		}
 	}
 
 	// Verify 5 base services + 1 optional container service across M1/M2/M3.
-	if len(v100.ManifestV2.Services) != 6 {
-		t.Fatalf("expected 6 services with container enabled, got %d", len(v100.ManifestV2.Services))
+	if len(v100.Manifest.Services) != 6 {
+		t.Fatalf("expected 6 services with container enabled, got %d", len(v100.Manifest.Services))
 	}
 	tierCounts := map[string]int{}
-	for _, s := range v100.ManifestV2.Services {
+	for _, s := range v100.Manifest.Services {
 		tierCounts[s.Tier]++
 	}
 	if tierCounts["M1"] != 2 || tierCounts["M2"] != 1 || tierCounts["M3"] != 3 {
@@ -69,7 +69,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	}
 
 	// Verify 1.0.0 -> 1.1.0 diff: base services changed = auth-svc, order-api (+ gateway-k8s when container enabled).
-	changed := sampleproduct.DiffServiceChanges(v100.ManifestV2, v110.ManifestV2)
+	changed := sampleproduct.DiffServiceChanges(v100.Manifest, v110.Manifest)
 	slices.Sort(changed)
 	wantChanged := []string{"auth-svc", "gateway-k8s", "order-api"}
 	if !slices.Equal(changed, wantChanged) {
@@ -86,10 +86,10 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b100.ManifestV2.Services) != 5 {
-		t.Fatalf("expected 5 base services, got %d", len(b100.ManifestV2.Services))
+	if len(b100.Manifest.Services) != 5 {
+		t.Fatalf("expected 5 base services, got %d", len(b100.Manifest.Services))
 	}
-	baseChanged := sampleproduct.DiffServiceChanges(b100.ManifestV2, b110.ManifestV2)
+	baseChanged := sampleproduct.DiffServiceChanges(b100.Manifest, b110.Manifest)
 	slices.Sort(baseChanged)
 	if !slices.Equal(baseChanged, []string{"auth-svc", "order-api"}) {
 		t.Fatalf("base DiffServiceChanges = %v, want [auth-svc order-api]", baseChanged)
@@ -105,16 +105,16 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	if !slices.Equal(changedScripts, []string{"order-api-deploy"}) {
 		t.Fatalf("changed scripts = %v, want [order-api-deploy]", changedScripts)
 	}
-	if len(b110.ManifestV2.Parameters) != len(b100.ManifestV2.Parameters)+1 ||
-		b110.ManifestV2.Parameters[len(b110.ManifestV2.Parameters)-1].Key != "ORDER_RATE_LIMIT" {
-		t.Fatalf("expected ORDER_RATE_LIMIT added in 1.1.0, got %+v", b110.ManifestV2.Parameters)
+	if len(b110.Manifest.Parameters) != len(b100.Manifest.Parameters)+1 ||
+		b110.Manifest.Parameters[len(b110.Manifest.Parameters)-1].Key != "ORDER_RATE_LIMIT" {
+		t.Fatalf("expected ORDER_RATE_LIMIT added in 1.1.0, got %+v", b110.Manifest.Parameters)
 	}
 
 	// Verify Ed25519 signature and 1-byte tamper rejection.
-	if !version.VerifyManifestSignature(v100.ManifestV2, pub) {
+	if !version.VerifyManifestSignature(v100.Manifest, pub) {
 		t.Fatal("expected valid Ed25519 signature on 1.0.0 manifest")
 	}
-	tampered := v100.ManifestV2
+	tampered := v100.Manifest
 	tampered.Description += "!"
 	if version.VerifyManifestSignature(tampered, pub) {
 		t.Fatal("expected tampered manifest signature verification to fail")
@@ -276,7 +276,7 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 
 	// Stream-verify SHA-256 of the large binary from disk with a fixed 256 KiB buffer.
 	var largeArt version.ArtifactEntry
-	for _, a := range built.ManifestV2.Artifactory {
+	for _, a := range built.Manifest.Artifactory {
 		if a.ID == "art-report-worker" {
 			largeArt = a
 			break

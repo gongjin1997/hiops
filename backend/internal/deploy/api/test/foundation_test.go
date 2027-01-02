@@ -228,14 +228,14 @@ func softwareProduct(t *testing.T, h *sampleproduct.ClusterHarness) version.Prod
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit.ManifestV2.Parameters = append(kit.ManifestV2.Parameters,
+	kit.Manifest.Parameters = append(kit.Manifest.Parameters,
 		version.ParamDefinition{Key: "REDIS_HOST", Type: "string", Scope: "service", Service: "order-api"},
 		version.ParamDefinition{Key: "REDIS_PORT", Type: "port", Scope: "service", Service: "order-api"})
-	raw, err := json.Marshal(kit.ManifestV2)
+	raw, err := json.Marshal(kit.Manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(kit.ManifestV2Path, raw, 0600); err != nil {
+	if err = os.WriteFile(kit.ManifestPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var pv version.ProductVersion

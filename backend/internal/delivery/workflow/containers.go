@@ -61,8 +61,8 @@ func (p Project) containerRevisions(ctx context.Context, tx *sql.Tx, items []*Pl
     AND s.input_json->>'serviceName'=i.service_name AND `+containerReceiptSQL+`,false)
   FROM unnest($3::text[],$4::text[],$5::text[]) w(service,target,version)
   JOIN LATERAL (
-   SELECT h.* FROM delivery_v2_plan_items h
-   JOIN delivery_v2_projects p ON p.id=h.project_id AND p.environment_id=h.environment_id
+   SELECT h.* FROM delivery_plan_items h
+   JOIN delivery_projects p ON p.id=h.project_id AND p.environment_id=h.environment_id
    WHERE h.environment_id=$1 AND p.product=$2 AND h.service_name=w.service AND h.target_key=w.target
      AND h.to_version_id=w.version AND h.target_kind='container'
      AND h.action IN ('install','upgrade','rollback','scale_out') AND h.execution_status IN ('succeeded','succeeded_with_warnings')

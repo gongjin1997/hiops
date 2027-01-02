@@ -208,13 +208,13 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 
 	// 6. Direct Go service calls also return typed httpx.FieldErrors (no string matching).
 	svc := h.Server.Versions
-	_, directV2Err := svc.ImportManifestV2(ctx, version.ImportRequest{
+	_, directV2Err := svc.ImportManifest(ctx, version.ImportRequest{
 		SourcePath:      "../bad/manifest-v2.json",
 		PublicKeyBase64: "not-base64!!!",
 	}, "u1", "admin", "user")
 	v2FE, ok := httpx.AsFieldErrors(directV2Err)
 	if !ok || len(v2FE.List()) != 2 {
-		t.Fatalf("direct ImportManifestV2 want typed FieldErrors(2), got ok=%v err=%v", ok, directV2Err)
+		t.Fatalf("direct ImportManifest want typed FieldErrors(2), got ok=%v err=%v", ok, directV2Err)
 	}
 
 	// 7. Verify ZERO database rows written after all invalid requests.

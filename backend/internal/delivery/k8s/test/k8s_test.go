@@ -114,7 +114,7 @@ func withInconsistentContainerReceipts(t *testing.T, h *sampleproduct.ClusterHar
 	t.Helper()
 	var step, target, input, output string
 	if err := h.DB.QueryRow(`SELECT s.id,t.id,s.input_json,t.output_json
- FROM delivery_v2_plan_items i JOIN exec_steps s ON s.id=i.execution_step_id
+ FROM delivery_plan_items i JOIN exec_steps s ON s.id=i.execution_step_id
  JOIN exec_targets t ON t.step_id=s.id AND t.target_key=i.target_key
  WHERE i.project_id=$1 AND i.target_kind='container'`, projectID).Scan(&step, &target, &input, &output); err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := &built.ManifestV2
+		m := &built.Manifest
 		m.Services = slices.DeleteFunc(m.Services, func(s version.ServiceSpec) bool { return s.DeployMode != "container" && s.SQLFile == "" })
 		for i := range m.Services {
 			m.Services[i].DependsOn = nil
@@ -194,11 +194,11 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 				m.Services[i].Checks = []version.CheckSpec{{Name: "仅主机检查", Kind: "process", Target: "java"}, {Name: "核对网关", Kind: "http", Execution: "platform", Target: probe.URL, ExpectedCode: 200, ExpectedContent: "gateway-ready", TimeoutSeconds: 5}}
 			}
 		}
-		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
+		raw, err := json.MarshalIndent(built.Manifest, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(built.ManifestV2Path, raw, 0o600); err != nil {
+		if err := os.WriteFile(built.ManifestPath, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

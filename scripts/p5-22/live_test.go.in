@@ -163,10 +163,10 @@ func kit(t *testing.T, root, v string) map[string]any {
 	k, e := sampleproduct.BuildVersion(root, v, sampleproduct.BuildOptions{})
 	must38(t, e)
 	addon := read38(t, filepath.Join(os.Getenv("QA_CODE"), "observe.sh"))
-	before := digest38(read38(t, k.ManifestV2Path))
+	before := digest38(read38(t, k.ManifestPath))
 	scripts := map[string]string{}
-	for i := range k.ManifestV2.Scripts {
-		sc := &k.ManifestV2.Scripts[i]
+	for i := range k.Manifest.Scripts {
+		sc := &k.Manifest.Scripts[i]
 		if sc.Type != "shell" {
 			continue
 		}
@@ -180,11 +180,11 @@ func kit(t *testing.T, root, v string) map[string]any {
 		sc.SHA256 = digest38(b)
 		scripts[sc.Service] = sc.SHA256
 	}
-	b, e := json.MarshalIndent(k.ManifestV2, "", "  ")
+	b, e := json.MarshalIndent(k.Manifest, "", "  ")
 	must38(t, e)
-	must38(t, os.WriteFile(k.ManifestV2Path, b, 0600))
+	must38(t, os.WriteFile(k.ManifestPath, b, 0600))
 	artifacts := map[string]string{}
-	for _, a := range k.ManifestV2.Artifactory {
+	for _, a := range k.Manifest.Artifactory {
 		artifacts[a.ServiceName+"/"+filepath.Base(a.Path)] = a.ChecksumSHA256
 	}
 	return map[string]any{"original": before, "manifest": digest38(b), "scripts": scripts, "artifacts": artifacts}
@@ -224,14 +224,14 @@ func snapshot38(h *sampleproduct.ClusterHarness, schema, id string) (json.RawMes
 	const query = `SELECT json_build_object(
   'inventory', coalesce((SELECT json_agg(x ORDER BY x."serviceName",x."targetKey") FROM
     (SELECT service_name "serviceName",target_key "targetKey",version,version_id "versionId",previous_version "previousVersion",previous_version_id "previousVersionId",artifact_digest "artifactDigest",last_execution_id "lastExecutionId",param_snapshot_digest "paramSnapshotDigest" FROM delivery_live_inventory WHERE environment_id=$1) x),'[]'),
-  'project',(SELECT json_build_object('id',id,'status',status,'executionRunId',execution_run_id,'verifyRunId',verify_run_id,'planDigest',plan_digest) FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2),
-  'items',coalesce((SELECT json_agg(json_build_object('id',id,'status',execution_status,'count',attempt_count,'lastError',last_error,'run',execution_id,'step',execution_step_id)) FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2),'[]'),
-  'events',coalesce((SELECT json_agg(json_build_object('type',event_type,'status',status,'at',created_at) ORDER BY seq) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND event_type IN ('verify.started','verify.completed','item.removed_confirmed','item.reconciled','project.stopped','execution.retried','project.accepted')),'[]'),
+  'project',(SELECT json_build_object('id',id,'status',status,'executionRunId',execution_run_id,'verifyRunId',verify_run_id,'planDigest',plan_digest) FROM delivery_projects WHERE environment_id=$1 AND id=$2),
+  'items',coalesce((SELECT json_agg(json_build_object('id',id,'status',execution_status,'count',attempt_count,'lastError',last_error,'run',execution_id,'step',execution_step_id)) FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2),'[]'),
+  'events',coalesce((SELECT json_agg(json_build_object('type',event_type,'status',status,'at',created_at) ORDER BY seq) FROM delivery_events WHERE environment_id=$1 AND project_id=$2 AND event_type IN ('verify.started','verify.completed','item.removed_confirmed','item.reconciled','project.stopped','execution.retried','project.accepted')),'[]'),
   'removed',(SELECT count(*) FROM delivery_live_inventory_events WHERE environment_id=$1 AND source_kind='delivery_remove' AND target_key='sample-node-4'),
   'runs',coalesce((SELECT json_agg(json_build_object('id',id,'status',status,'kind',kind) ORDER BY created_at) FROM exec_runs WHERE environment_id=$1 AND source_ref=$2),'[]'),
   'targets',coalesce((SELECT json_agg(json_build_object('run',r.id,'step',s.id,'type',s.executor_type,'service',s.input_json->>'serviceName','host',t.target_key,'batch',t.batch_index,'status',t.status,'start',t.started_at,'finish',t.finished_at,'rate250',position('rate_limit=250' in t.output_json::text)>0,'attempts',(SELECT json_agg(a.status ORDER BY a.attempt_no) FROM exec_attempts a WHERE a.target_id=t.id)) ORDER BY s.position,t.ordinal)
     FROM exec_runs r JOIN exec_steps s ON s.run_id=r.id JOIN exec_targets t ON t.step_id=s.id WHERE r.environment_id=$1 AND r.source_ref=$2),'[]'),
-  'reports',(SELECT count(*) FROM delivery_acceptance_reports r JOIN delivery_product_versions v ON v.id=r.version_id JOIN delivery_v2_projects p ON p.id=r.project_id WHERE r.environment_id=$1 AND p.id=$2 AND r.scenario='rollback' AND r.version='1.0.0' AND r.manifest_digest=v.manifest_sha256 AND r.snapshot_json->>'manifestDigest'=v.manifest_sha256 AND r.snapshot_json->>'version'=r.version AND r.snapshot_json->>'versionId'=v.id AND length(r.report_digest)=64 AND p.plan_digest=r.plan_digest AND p.status='accepted' AND jsonb_array_length(r.snapshot_json->'rollbackVersions')=1 AND jsonb_array_length(r.snapshot_json->'rollbackVersions'->0->'planItemIds')=3 AND jsonb_array_length(r.snapshot_json->'artifacts')=4 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.snapshot_json->'rollbackVersions'->0->'artifacts') a LEFT JOIN delivery_version_artifacts d ON d.version_id=v.id AND a->>'artifactId'=d.artifact_id WHERE d.sha256 IS NULL OR d.sha256<>a->>'sha256' OR d.name<>a->>'name'))
+  'reports',(SELECT count(*) FROM delivery_acceptance_reports r JOIN delivery_product_versions v ON v.id=r.version_id JOIN delivery_projects p ON p.id=r.project_id WHERE r.environment_id=$1 AND p.id=$2 AND r.scenario='rollback' AND r.version='1.0.0' AND r.manifest_digest=v.manifest_sha256 AND r.snapshot_json->>'manifestDigest'=v.manifest_sha256 AND r.snapshot_json->>'version'=r.version AND r.snapshot_json->>'versionId'=v.id AND length(r.report_digest)=64 AND p.plan_digest=r.plan_digest AND p.status='accepted' AND jsonb_array_length(r.snapshot_json->'rollbackVersions')=1 AND jsonb_array_length(r.snapshot_json->'rollbackVersions'->0->'planItemIds')=3 AND jsonb_array_length(r.snapshot_json->'artifacts')=4 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.snapshot_json->'rollbackVersions'->0->'artifacts') a LEFT JOIN delivery_version_artifacts d ON d.version_id=v.id AND a->>'artifactId'=d.artifact_id WHERE d.sha256 IS NULL OR d.sha256<>a->>'sha256' OR d.name<>a->>'name'))
  )`
 	var b json.RawMessage
 	if e := h.DB.QueryRow(query, h.EnvID, id).Scan(&b); e != nil {

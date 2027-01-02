@@ -211,7 +211,7 @@ JOIN delivery_live_inventory i ON i.environment_id=$1 AND i.target_key=s.target_
 LEFT JOIN pending h ON h.target_key=i.target_key AND h.service_name=''
 LEFT JOIN pending e ON e.target_key=i.target_key AND e.service_name=i.service_name
 LEFT JOIN exec_runs x ON x.id=i.last_execution_id AND x.environment_id=$1 AND x.kind='delivery_plan'
-LEFT JOIN delivery_v2_projects p ON p.id=x.source_ref AND p.execution_run_id=x.id AND p.environment_id=$1 AND p.product=i.product
+LEFT JOIN delivery_projects p ON p.id=x.source_ref AND p.execution_run_id=x.id AND p.environment_id=$1 AND p.product=i.product
 LEFT JOIN delivery_acceptance_reports a ON a.project_id=p.id AND a.environment_id=$1 AND a.product=p.product
 LEFT JOIN apps ON apps.target_key=i.target_key AND apps.service_name=i.service_name
 LEFT JOIN node_agents n ON n.environment_id=$1 AND n.name=i.target_key AND n.retired_at IS NULL AND i.target_kind='host'

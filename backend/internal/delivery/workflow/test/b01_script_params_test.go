@@ -273,7 +273,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 		t.Fatalf("Case 5: expected project with >2048 byte param to fail, got %s", sLong.Status)
 	}
 	var errMsg string
-	_ = h.DB.QueryRowContext(ctx, `SELECT coalesce(last_error,'') FROM delivery_v2_plan_items WHERE project_id=$1 LIMIT 1`, projLong.ID).Scan(&errMsg)
+	_ = h.DB.QueryRowContext(ctx, `SELECT coalesce(last_error,'') FROM delivery_plan_items WHERE project_id=$1 LIMIT 1`, projLong.ID).Scan(&errMsg)
 	if !strings.Contains(errMsg, "2048") || !strings.Contains(errMsg, "文件") {
 		t.Fatalf("Case 5: expected error mentioning 2048 bytes and file delivery hint, got: %q", errMsg)
 	}

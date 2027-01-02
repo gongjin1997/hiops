@@ -33,13 +33,13 @@ type BuildOptions struct {
 
 // BuiltVersion holds the generated fixture directory and parsed manifest for one version.
 type BuiltVersion struct {
-	Version        string
-	RootDir        string // Kit root dir passed to HIOPS_DELIVERY_KIT_ROOT
-	ProductDir     string // <RootDir>/<Version>/<ProductCode>
-	ManifestV2Path string
-	ManifestV2     deliveryversion.ManifestV2
-	Templates      map[string]map[string]any // templateRef -> native template document
-	Scripts        map[string]deliveryversion.ScriptEntry
+	Version      string
+	RootDir      string // Kit root dir passed to HIOPS_DELIVERY_KIT_ROOT
+	ProductDir   string // <RootDir>/<Version>/<ProductCode>
+	ManifestPath string
+	Manifest     deliveryversion.Manifest
+	Templates    map[string]map[string]any // templateRef -> native template document
+	Scripts      map[string]deliveryversion.ScriptEntry
 }
 
 // GenerateSigningKeyPair generates an Ed25519 key pair for optional manifest signing tests.
@@ -375,7 +375,7 @@ spec:
 		upgradeFrom = []string{"1.0.0"}
 	}
 
-	v2 := deliveryversion.ManifestV2{
+	v2 := deliveryversion.Manifest{
 		FormatVersion: 2,
 		Product:       ProductCode,
 		Name:          ProductName,
@@ -410,27 +410,27 @@ spec:
 	}
 
 	return &BuiltVersion{
-		Version:        version,
-		RootDir:        rootDir,
-		ProductDir:     prodDir,
-		ManifestV2Path: v2Path,
-		ManifestV2:     v2,
-		Templates:      templates,
-		Scripts:        scriptsMap,
+		Version:      version,
+		RootDir:      rootDir,
+		ProductDir:   prodDir,
+		ManifestPath: v2Path,
+		Manifest:     v2,
+		Templates:    templates,
+		Scripts:      scriptsMap,
 	}, nil
 }
 
-// DiffServiceChanges compares two ManifestV2 versions and returns sorted names of services
+// DiffServiceChanges compares two Manifest versions and returns sorted names of services
 // whose artifacts, template ref, scripts, SQL, or container manifest changed.
-func DiffServiceChanges(from, to deliveryversion.ManifestV2) []string {
-	artDigest := func(m deliveryversion.ManifestV2) map[string]string {
+func DiffServiceChanges(from, to deliveryversion.Manifest) []string {
+	artDigest := func(m deliveryversion.Manifest) map[string]string {
 		out := make(map[string]string, len(m.Artifactory))
 		for _, a := range m.Artifactory {
 			out[a.ID] = a.ChecksumSHA256
 		}
 		return out
 	}
-	scriptDigest := func(m deliveryversion.ManifestV2) map[string]string {
+	scriptDigest := func(m deliveryversion.Manifest) map[string]string {
 		out := make(map[string]string, len(m.Scripts))
 		for _, s := range m.Scripts {
 			out[s.Service+":"+s.Name] = s.SHA256

@@ -159,9 +159,9 @@ func (s *Service) StepParameters(ctx context.Context, req execution.DispatchRequ
 	}
 	var enc, digest string
 	err := s.DB.QueryRowContext(ctx, `SELECT s.values_enc, s.digest
- FROM delivery_v2_param_snapshots s
- JOIN delivery_v2_projects p ON p.id=s.project_id
- JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ FROM delivery_param_snapshots s
+ JOIN delivery_projects p ON p.id=s.project_id
+ JOIN delivery_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
  WHERE p.environment_id=$1 AND s.id=$2 AND p.product=$3 AND i.service_name=$4
  AND i.target_kind=$5 AND i.target_key=$6 AND i.to_version_id=$7 AND i.to_version=$8
  AND (($9='' AND p.execution_run_id=$10 AND i.execution_id=$10 AND i.param_snapshot_id=s.id AND p.param_snapshot_id=s.id)

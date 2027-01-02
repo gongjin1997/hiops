@@ -186,7 +186,7 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 		t.Fatalf("B10: expected overridden exec_runs overallTimeoutSeconds=9900, got %d (%s)", pol2.OverallTimeoutSeconds, policyRaw2)
 	}
 	var evPayload string
-	if err := h.DB.QueryRowContext(ctx, `SELECT payload::text FROM delivery_v2_events WHERE project_id=$1 AND event_type='execution.started' ORDER BY seq DESC LIMIT 1`, p2.ID).Scan(&evPayload); err != nil {
+	if err := h.DB.QueryRowContext(ctx, `SELECT payload::text FROM delivery_events WHERE project_id=$1 AND event_type='execution.started' ORDER BY seq DESC LIMIT 1`, p2.ID).Scan(&evPayload); err != nil {
 		t.Fatalf("query execution.started event: %v", err)
 	}
 	var evMap map[string]any
@@ -499,8 +499,8 @@ func failRollingAttempt(t *testing.T, h *sampleproduct.ClusterHarness, out workf
 		"UPDATE exec_steps SET status='failed' WHERE run_id=$1",
 		"UPDATE exec_runs SET status='failed' WHERE id=$1",
 		"DELETE FROM exec_target_locks WHERE run_id=$1",
-		"UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE execution_id=$1",
-		"UPDATE delivery_v2_projects SET status='failed' WHERE execution_run_id=$1",
+		"UPDATE delivery_plan_items SET execution_status='failed' WHERE execution_id=$1",
+		"UPDATE delivery_projects SET status='failed' WHERE execution_run_id=$1",
 	} {
 		planExec(t, h.DB, q, out.ExecutionRunID)
 	}
@@ -511,13 +511,13 @@ func TestDeliveryRetryMissingSnapshotPostgres(t *testing.T) {
 	if original.ParamSnapshotID == "" {
 		t.Fatal("start must freeze the parameters")
 	}
-	planExec(t, f.h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id='' WHERE id=$1", original.ID)
+	planExec(t, f.h.DB, "UPDATE delivery_projects SET param_snapshot_id='' WHERE id=$1", original.ID)
 	// A previous execution must still match, even when new parameters are requested.
 	f.expectRollback(t, "/actions/retry", map[string]any{"useLatestParams": true}, http.StatusConflict)
 	// Exercise a new run without previous bindings. A change in batch size
 	// does not opt in to a new parameter snapshot.
-	planExec(t, f.h.DB, "UPDATE delivery_v2_projects SET execution_run_id='' WHERE id=$1", original.ID)
-	planExec(t, f.h.DB, "UPDATE delivery_v2_plan_items SET execution_id='',execution_step_id='' WHERE project_id=$1", original.ID)
+	planExec(t, f.h.DB, "UPDATE delivery_projects SET execution_run_id='' WHERE id=$1", original.ID)
+	planExec(t, f.h.DB, "UPDATE delivery_plan_items SET execution_id='',execution_step_id='' WHERE project_id=$1", original.ID)
 	for _, req := range []map[string]any{{"batchSize": 2}, {}} {
 		f.expectRollback(t, "/actions/retry", req, http.StatusUnprocessableEntity)
 	}
@@ -539,11 +539,11 @@ func TestDeliveryRetryScopePostgres(t *testing.T) {
 				h.API("POST", f.path+"/actions/"+mode, map[string]string{"planItemId": keep.ID, "reason": "此节点不重试"}, 200, nil)
 			case "warnings":
 				planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded_with_warnings' WHERE run_id=$1 AND target_key=$2", first.ExecutionRunID, keep.TargetKey)
-				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='succeeded_with_warnings' WHERE id=$1", keep.ID)
+				planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_status='succeeded_with_warnings' WHERE id=$1", keep.ID)
 			}
 			// The previous attempt may have health-check evidence, including
 			// a pass. Only a new attempt invalidates it for that instance.
-			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET duration_ms=321,
+			planExec(t, h.DB, `UPDATE delivery_plan_items SET duration_ms=321,
  check_status=CASE WHEN waived THEN check_status ELSE 'passed' END,
  check_details='{"message":"previous"}' WHERE execution_id=$1`, first.ExecutionRunID)
 			var retry workflow.Project
@@ -626,7 +626,7 @@ func TestDeliveryRetryReplacementPostgres(t *testing.T) {
 	f.expectRollback(t, "/actions/retry", nil, 409)
 	planExec(t, h.DB, `UPDATE exec_targets SET status='failed' WHERE step_id=$1 AND target_key=$2`, retry.ExecutionStepID, retry.TargetKey)
 	for _, tc := range []struct{ table, action string }{
-		{"delivery_v2_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"},
+		{"delivery_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"},
 	} {
 		restore := f.failWrites(t, tc.table, tc.action)
 		f.expectRollback(t, "/actions/retry", nil, 500)
@@ -638,7 +638,7 @@ func TestDeliveryRetryReplacementPostgres(t *testing.T) {
 		t.Fatalf("wrong scoped retry: excluded job probed=%t original run reused=%t", probe.seen, out.ExecutionRunID == first.ExecutionRunID)
 	}
 	var bound bool
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT FROM delivery_v2_events
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT FROM delivery_events
  WHERE project_id=$1 AND event_type='execution.retried' AND payload->>'runId'=$2 AND payload->>'previousRunId'=$3
  AND payload->>'scopeChanged'='true' AND payload->>'retryCount'='1')`, out.ID, out.ExecutionRunID, first.ExecutionRunID).Scan(&bound); err != nil || !bound {
 		t.Fatalf("retry event did not identify both executions: %v", err)
@@ -745,7 +745,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			}
 			var targets bool
 			if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(target_key IN ('lab-a','lab-b') AND execution_id<>'')
- FROM delivery_v2_plan_items WHERE project_id=$1`, f.project.ID).Scan(&targets); err != nil || !targets {
+ FROM delivery_plan_items WHERE project_id=$1`, f.project.ID).Scan(&targets); err != nil || !targets {
 				t.Fatalf("rollback changed targets: %v", err)
 			}
 		})
@@ -768,7 +768,7 @@ func TestDeliveryRetryPlanDriftPostgres(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			f, first := failedRollingGroup(t)
 			h := f.h
-			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET "+change.update+" WHERE id=$1", first.PlanItems[0].ID)
+			planExec(t, h.DB, "UPDATE delivery_plan_items SET "+change.update+" WHERE id=$1", first.PlanItems[0].ID)
 			before := planState(t, h)
 			f.expectRollback(t, "/actions/start", nil, http.StatusConflict)
 			for _, cmd := range []string{"retry", "latest", "strategy"} {
@@ -814,11 +814,11 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = tx.Rollback() })
-		if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_v2_projects SET execution_run_id=$2,param_snapshot_id=$3 WHERE id=$1", p.ID, p.ExecutionRunID, p.ParamSnapshotID); err != nil {
+		if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_projects SET execution_run_id=$2,param_snapshot_id=$3 WHERE id=$1", p.ID, p.ExecutionRunID, p.ParamSnapshotID); err != nil {
 			t.Fatal(err)
 		}
 		for _, it := range p.PlanItems {
-			if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_v2_plan_items SET execution_id=$2,execution_step_id=$3,attempt_count=$4 WHERE id=$1", it.ID, it.ExecutionID, it.ExecutionStepID, it.AttemptCount); err != nil {
+			if _, err := tx.ExecContext(t.Context(), "UPDATE delivery_plan_items SET execution_id=$2,execution_step_id=$3,attempt_count=$4 WHERE id=$1", it.ID, it.ExecutionID, it.ExecutionStepID, it.AttemptCount); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -835,7 +835,7 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 		_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(iam.FirstAdminID), workflow.ExecutionOverrides{})
 		done <- err
 	}()
-	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)
+	waitForLockWaiterOnTable(t, h.DB, "delivery_projects", 8*time.Second)
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}

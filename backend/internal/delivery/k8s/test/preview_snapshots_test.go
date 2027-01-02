@@ -16,13 +16,13 @@ import (
 func snapshotFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct.ClusterHarness, string) {
 	t.Helper()
 	admin, h, role := catalogFixture(t)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id,created_at)
+	catalogExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,param_snapshot_id,created_at)
  SELECT 'p-'||lpad(n::text,3,'0'),$1,CASE WHEN n=1 THEN 'End %_Project' WHEN n=2 THEN 'End OtherProject' WHEN n=3 THEN '测试工程' ELSE 'project '||n END,
  'sample','deploy','planned','snap-'||lpad(n::text,3,'0'),'2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond'
  FROM generate_series(1,221) n`, h.EnvID)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id)
+	catalogExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,param_snapshot_id)
  SELECT 'foreign-'||n,'main','outside-'||n,'sample','deploy','planned','foreign-ref-'||n FROM generate_series(1,225) n`)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,param_snapshot_id) VALUES
+	catalogExec(t, h.DB, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,param_snapshot_id) VALUES
  ('different',$1,'other product','other','deploy','planned','different-snapshot'),
  ('empty',$1,'absent','sample','deploy','draft',''),
  ('missing',$1,'broken','sample','deploy','planned','dangling'),
@@ -33,12 +33,12 @@ func snapshotFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduc
  ('invalid-4',$1,'old4','sample','deploy','planned','bad/ref'),
  ('invalid-5',$1,'old5','sample','deploy','planned',chr(12288)||'current'||chr(160)),
  ('invalid-6',$1,'old6','sample','deploy','planned',chr(160))`, h.EnvID)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
- SELECT param_snapshot_id,id,'private-fixture','private-fixture','["private-fixture"]' FROM delivery_v2_projects
+	catalogExec(t, h.DB, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+ SELECT param_snapshot_id,id,'private-fixture','private-fixture','["private-fixture"]' FROM delivery_projects
  WHERE id NOT IN ('stolen','missing','empty');
- INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc)
+ INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc)
  VALUES ('orphan-history','p-001','private-fixture','private-fixture'),('other-owner','p-002','private-fixture','private-fixture');
- UPDATE delivery_v2_projects SET param_snapshot_id='other-owner' WHERE id='stolen'`)
+ UPDATE delivery_projects SET param_snapshot_id='other-owner' WHERE id='stolen'`)
 	return admin, h, role
 }
 
@@ -116,7 +116,7 @@ func TestPreviewSnapshotsSearchPostgres(t *testing.T) {
 		}
 	}
 	// Changing the project's pointer must remove the old row, not retain history.
-	catalogExec(t, h.DB, `UPDATE delivery_v2_projects SET param_snapshot_id='orphan-history' WHERE id='p-001'`)
+	catalogExec(t, h.DB, `UPDATE delivery_projects SET param_snapshot_id='orphan-history' WHERE id='p-001'`)
 	if len(snapshotPage(t, h, path+"&q=snap-001").Items) != 0 {
 		t.Fatal("old pointer")
 	}
@@ -128,7 +128,7 @@ func TestPreviewSnapshotsSearchPostgres(t *testing.T) {
 
 func TestPreviewSnapshotsPartialRetryPostgres(t *testing.T) {
 	_, h, _ := snapshotFixture(t)
-	catalogExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,param_snapshot_id) VALUES
+	catalogExec(t, h.DB, `INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,param_snapshot_id) VALUES
  ('web','p-001',$1,'web','container:sample/web','container','upgrade','orphan-history'),
  ('job','p-001',$1,'job','container:sample/job','container','upgrade','snap-001'),
  ('host','p-001',$1,'web','node-b','host','upgrade','snap-001')`, h.EnvID)
@@ -142,7 +142,7 @@ func TestPreviewSnapshotsPartialRetryPostgres(t *testing.T) {
 	if len(snapshotPage(t, h, path+"snap-001").Items) != 0 {
 		t.Fatal("host retry replaced the container parameters")
 	}
-	catalogExec(t, h.DB, `UPDATE delivery_v2_plan_items SET param_snapshot_id='snap-001' WHERE id='web'`)
+	catalogExec(t, h.DB, `UPDATE delivery_plan_items SET param_snapshot_id='snap-001' WHERE id='web'`)
 	if len(snapshotPage(t, h, path+"snap-001").Items) != 1 || len(snapshotPage(t, h, path+"orphan-history").Items) != 0 {
 		t.Fatal("new container attempt did not replace the preview candidate")
 	}
@@ -214,7 +214,7 @@ func TestPreviewSnapshotsQueryPostgres(t *testing.T) {
 			t.Fatal("wrong field", tc.field)
 		}
 	}
-	catalogExec(t, h.DB, `ALTER TABLE delivery_v2_param_snapshots RENAME TO hidden_snapshots`)
+	catalogExec(t, h.DB, `ALTER TABLE delivery_param_snapshots RENAME TO hidden_snapshots`)
 	catalogGET(t, h, snapshotURL(h), 500, nil)
 	catalogGET(t, h, base+"revisionId=rev-old&versionId=host", 404, nil)
 	t.Log("evidence invalid, missing, duplicate selectors and client product rejected, version validated before snapshot access, sanitized 500")
@@ -222,11 +222,11 @@ func TestPreviewSnapshotsQueryPostgres(t *testing.T) {
 
 func TestPreviewSnapshotsMetadataPostgres(t *testing.T) {
 	db, mux := minimalPreviewCatalog(t)
-	catalogExec(t, db, `CREATE TABLE delivery_v2_projects(id text,name text,environment_id text,product text,param_snapshot_id text,created_at timestamptz);
- CREATE TABLE delivery_v2_param_snapshots(id text,project_id text);
- CREATE TABLE delivery_v2_plan_items(project_id text,environment_id text,service_name text,target_key text,target_kind text,param_snapshot_id text);
- INSERT INTO delivery_v2_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
- INSERT INTO delivery_v2_param_snapshots VALUES ('s1','p1'),('s2','p2');
+	catalogExec(t, db, `CREATE TABLE delivery_projects(id text,name text,environment_id text,product text,param_snapshot_id text,created_at timestamptz);
+ CREATE TABLE delivery_param_snapshots(id text,project_id text);
+ CREATE TABLE delivery_plan_items(project_id text,environment_id text,service_name text,target_key text,target_kind text,param_snapshot_id text);
+ INSERT INTO delivery_projects VALUES ('p1','a','one','sample','s1',now()),('p2','b','one','sample','s2',now());
+ INSERT INTO delivery_param_snapshots VALUES ('s1','p1'),('s2','p2');
  SET default_transaction_read_only=on`)
 	const path = "/api/v1/environments/one/k8s/manifests/sample/web/preview/snapshots?revisionId=r&versionId=v1&limit=1"
 	w := httptest.NewRecorder()

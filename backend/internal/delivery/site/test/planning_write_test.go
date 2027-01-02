@@ -410,7 +410,7 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.SaveVersionFile(t, h.DB, "next", "api", "container_manifest", "api.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n")
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status,selected_services)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_projects(id,environment_id,name,product,scenario,target_version_id,target_version,status,selected_services)
  VALUES('demo',$1,'demo','app','deploy','next','2','draft',ARRAY['api'])`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	req.Parameters = nil
 	req.Bindings[0].ServiceName = "sql"
 	h.API("PUT", url, req, 422, nil)
-	if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id='demo'"); err != nil {
+	if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_projects SET plan_frozen=true WHERE id='demo'"); err != nil {
 		t.Fatal(err)
 	}
 	req.Bindings[0].ServiceName = "api"
@@ -452,11 +452,11 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {
 		t.Fatal("no execution must not use current parameters")
 	}
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc,redacted_json)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc,redacted_json)
       VALUES ('saved','demo','digest','sealed','[{"scope":"environment","key":"PORT","value":"8030"},
       {"scope":"service","serviceName":"api","key":"PROD_USER","value":"hide-me"},
       {"scope":"service","serviceName":"sql","key":"DB_ONLY","value":"not-in-plan"}]');
-      UPDATE delivery_v2_projects SET param_snapshot_id='saved' WHERE id='demo';
+      UPDATE delivery_projects SET param_snapshot_id='saved' WHERE id='demo';
       UPDATE delivery_product_versions SET disabled_at=now() WHERE id='next'`); err != nil {
 		t.Fatal(err)
 	}
@@ -464,11 +464,11 @@ func TestSitePlanWithinProjectPostgres(t *testing.T) {
 	if saved.ID != "saved" || len(saved.Entries) != 2 || saved.Entries[0].Value != "8030" || saved.Entries[1].Value != "已设置" || !saved.Entries[1].Sensitive {
 		t.Fatal("missing saved values or incorrect masking and scope")
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET param_snapshot_id='gone' WHERE id='demo'`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET param_snapshot_id='gone' WHERE id='demo'`); err != nil {
 		t.Fatal(err)
 	}
 	h.API("GET", url+"?versionId=next&projectId=demo", nil, 422, nil)
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='abandoned',plan_frozen=false,param_snapshot_id='' WHERE id='demo'`); err != nil {
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_projects SET status='abandoned',plan_frozen=false,param_snapshot_id='' WHERE id='demo'`); err != nil {
 		t.Fatal(err)
 	}
 	if blank := read(); blank.ID != "" || len(blank.Entries) != 0 {

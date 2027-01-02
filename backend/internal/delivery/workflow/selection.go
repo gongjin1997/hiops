@@ -220,14 +220,14 @@ func (s *Service) invalidatePlanTx(ctx context.Context, tx *sql.Tx, p Project, a
  SELECT execution_id='' AND execution_step_id='' AND attempt_count=0
  AND execution_status IN ('pending','skipped','pending_manual_confirm')
  AND check_status IN ('pending','skipped') AND started_at IS NULL AND finished_at IS NULL AS proposed
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY seq,id FOR UPDATE
+ FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY seq,id FOR UPDATE
  ) items`, p.EnvID, p.ID).Scan(&total, &replaceable); err != nil {
 		return planWriteError()
 	}
 	if replaceable != total {
 		return &GateError{Status: http.StatusConflict, Message: "计划已有执行或调测记录，不能修改范围，请重新规划或新建工程"}
 	}
-	if err := writePlanRows(ctx, tx, total, `DELETE FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2`, p.EnvID, p.ID); err != nil {
+	if err := writePlanRows(ctx, tx, total, `DELETE FROM delivery_plan_items WHERE environment_id=$1 AND project_id=$2`, p.EnvID, p.ID); err != nil {
 		return planWriteError()
 	}
 	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", p.CurrentStep, StatusDraft,

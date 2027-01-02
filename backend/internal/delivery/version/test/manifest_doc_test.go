@@ -23,7 +23,7 @@ func TestManifestFormatDocument(t *testing.T) {
 	if m == nil {
 		t.Fatal("the document has no example manifest")
 	}
-	manifest, _, _, err := version.ParseAndValidateManifestV2([]byte(m[1]), nil, false)
+	manifest, _, _, err := version.ParseAndValidateManifest([]byte(m[1]), nil, false)
 	if err != nil {
 		t.Fatalf("the example is rejected: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestManifestFormatDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	normalized, _, _, err := version.ParseAndValidateManifestV2(encoded, nil, false)
+	normalized, _, _, err := version.ParseAndValidateManifest(encoded, nil, false)
 	if err != nil || normalized.Artifactory[0].Type != "image" || normalized.Artifactory[0].ServiceName != "order-api" {
 		t.Fatalf("artifact scope is not canonical: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestManifestFormatDocument(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err = version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.ok {
+		if _, _, _, err = version.ParseAndValidateManifest(raw, nil, false); (err == nil) != tc.ok {
 			t.Fatalf("defaultSpec %s=%s: %v", tc.key, tc.value, err)
 		}
 	}
@@ -82,7 +82,7 @@ func TestManifestFormatDocument(t *testing.T) {
 			check(typ.Field(i).Type)
 		}
 	}
-	check(reflect.TypeFor[version.ManifestV2]())
+	check(reflect.TypeFor[version.Manifest]())
 }
 
 func TestResourceSpecMatchesQuantities(t *testing.T) {
@@ -117,7 +117,7 @@ func TestDeclaredServiceConnections(t *testing.T) {
 		{"not a single document", `"orders"}]}`, `"orders"}]} {}`, false},
 	} {
 		raw := strings.Replace(sql, tc.from, tc.to, 1)
-		_, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		_, _, _, err := version.ParseAndValidateManifest([]byte(raw), nil, false)
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: %v", tc.name, err)
 		}
@@ -132,11 +132,11 @@ func TestDeclaredServiceConnections(t *testing.T) {
 
 func TestManifestExecutionLimits(t *testing.T) {
 	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	parse := func(fields string) (version.ManifestV2, error) {
+	parse := func(fields string) (version.Manifest, error) {
 		raw := `{"formatVersion":2,"product":"erp","version":"1","artifactory":[{"id":"app","path":"app.zip","checksum_sha256":"` + sha + `"}],
  "scripts":[{"name":"install","service":"orders","path":"install.sh","sha256":"` + sha + `"}],
  "services":[{"name":"orders","artifactRefs":["app"],` + fields + `}]}`
-		m, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		m, _, _, err := version.ParseAndValidateManifest([]byte(raw), nil, false)
 		return m, err
 	}
 	for _, field := range []string{
@@ -179,7 +179,7 @@ func TestManifestImageDigest(t *testing.T) {
 		raw := `{"formatVersion":2,"product":"orders","version":"1","artifactory":[
  {"id":"web","type":"` + tc.kind + `","name":"web","version":"` + tc.tag + `","path":"web.tar","checksum_sha256":"` + file + `","image_digest":"` + tc.digest + `"}],
  "services":[{"name":"web","deployMode":"container","containerManifest":"web.yaml","artifactRefs":["web"]}]}`
-		m, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		m, _, _, err := version.ParseAndValidateManifest([]byte(raw), nil, false)
 		if (err == nil) != tc.valid {
 			t.Errorf("%+v: %v", tc, err)
 		}
@@ -205,22 +205,22 @@ func TestManifestStagedArtifactNames(t *testing.T) {
 		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["b"]}`, true},
 		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["a"]}`, true},
 	} {
-		_, _, _, err := version.ParseAndValidateManifestV2([]byte(base+tc.services+`]}`), nil, false)
+		_, _, _, err := version.ParseAndValidateManifest([]byte(base+tc.services+`]}`), nil, false)
 		if tc.valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "orders") {
 			t.Errorf("%s: %v", tc.services, err)
 		}
 	}
 }
 
-func parseParameters(t *testing.T, params ...version.ParamDefinition) (version.ManifestV2, error) {
-	m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "v1",
+func parseParameters(t *testing.T, params ...version.ParamDefinition) (version.Manifest, error) {
+	m := version.Manifest{FormatVersion: 2, Product: "orders", Version: "v1",
 		Artifactory: []version.ArtifactEntry{{ID: "zip", Path: "app.zip", ChecksumSHA256: strings.Repeat("a", 64)}},
 		Services:    []version.ServiceSpec{{Name: "api", DeployMode: "none"}}, Parameters: params}
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, _, err = version.ParseAndValidateManifestV2(b, nil, false)
+	m, _, _, err = version.ParseAndValidateManifest(b, nil, false)
 	return m, err
 }
 
@@ -297,8 +297,8 @@ func TestExpandParams(t *testing.T) {
 	}
 }
 
-func modeManifest(svc version.ServiceSpec) version.ManifestV2 {
-	m := version.ManifestV2{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
+func modeManifest(svc version.ServiceSpec) version.Manifest {
+	m := version.Manifest{FormatVersion: 2, Product: "order-demo", Version: "1", Services: []version.ServiceSpec{svc}}
 	if svc.TemplateRef != "" {
 		m.Artifactory = []version.ArtifactEntry{{ID: "art-" + svc.TemplateRef, Type: "template", Path: "template.json", ChecksumSHA256: strings.Repeat("a", 64)}}
 	}
@@ -331,7 +331,7 @@ func TestDeploymentModesFollowVersionInputs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false)
+			got, _, _, err := version.ParseAndValidateManifest(raw, nil, false)
 			if tc.bad {
 				if err == nil {
 					t.Fatal("invalid service accepted")
@@ -371,7 +371,7 @@ func TestDeploymentModesParameterScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); (err == nil) != tc.valid {
+		if _, _, _, err := version.ParseAndValidateManifest(raw, nil, false); (err == nil) != tc.valid {
 			t.Errorf("%+v: %v", tc, err)
 		}
 	}
@@ -382,7 +382,7 @@ func TestKitPaths(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	for _, field := range []string{"package", "script", "sqlFile", "sqlRollbackFile", "containerManifest"} {
 		t.Run(field, func(t *testing.T) {
-			m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "1", Connections: []version.ConnectionSpec{{Name: "orders"}},
+			m := version.Manifest{FormatVersion: 2, Product: "orders", Version: "1", Connections: []version.ConnectionSpec{{Name: "orders"}},
 				Services:    []version.ServiceSpec{{Name: "web", ArtifactRefs: []string{"jar"}}, {Name: "db", Connection: "orders", SQLFile: "init.sql", SQLVersion: "1"}},
 				Artifactory: []version.ArtifactEntry{{ID: "jar", Type: "package", Path: "package.jar", ChecksumSHA256: digest}},
 				Scripts:     []version.ScriptEntry{{Name: "start", Service: "web", Path: "start.sh", Type: "shell", SHA256: digest}},
@@ -404,7 +404,7 @@ func TestKitPaths(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _, _, err = version.ParseAndValidateManifestV2(body, nil, false)
+				_, _, _, err = version.ParseAndValidateManifest(body, nil, false)
 				if (err == nil) != (path == name) {
 					t.Errorf("path %q, err=%v", path, err)
 				}

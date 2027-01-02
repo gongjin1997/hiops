@@ -43,7 +43,7 @@ func (s *Service) LoadDatabaseStep(ctx context.Context, req execution.DispatchRe
 	var file, sqlVersion, connection, fileID, digest string
 	err := s.DB.QueryRowContext(ctx, `SELECT p.product,i.service_name,i.target_key,i.from_version,i.to_version_id,i.artifact_digest,i.action,
  v.sql_file,v.sql_version,v.connection_name,f.file_id,a.sha256
- FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
+ FROM delivery_plan_items i JOIN delivery_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  JOIN delivery_product_versions pv ON pv.id=i.to_version_id AND pv.product=p.product
  JOIN delivery_version_services v ON v.version_id=pv.id AND v.service_name=i.service_name
  JOIN delivery_version_files f ON f.version_id=v.version_id AND f.service_name=v.service_name AND f.kind='sql' AND f.rel_path=v.sql_file

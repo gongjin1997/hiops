@@ -81,10 +81,10 @@ func bindRollout(t *testing.T, h *sampleproduct.ClusterHarness, run, step string
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id,param_snapshot_id)
+	exec(`INSERT INTO delivery_projects(id,environment_id,name,product,scenario,status,execution_run_id,param_snapshot_id)
  VALUES($1,$2,'rollout','rollout','deploy','running',$3,$1)`, project, h.EnvID, run)
-	exec(`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES($1,$1,$2,$3)`, project, digest, enc)
-	exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,to_version_id,to_version,manifest_revision_id,replicas,spec,param_snapshot_id)
+	exec(`INSERT INTO delivery_param_snapshots(id,project_id,digest,values_enc) VALUES($1,$1,$2,$3)`, project, digest, enc)
+	exec(`INSERT INTO delivery_plan_items(id,project_id,environment_id,service_name,target_key,target_kind,action,execution_id,execution_step_id,to_version_id,to_version,manifest_revision_id,replicas,spec,param_snapshot_id)
  VALUES($1,$1,$2,'web-a','container:rollout/web-a','container','install',$3,$4,$5,$6,$7,$8,$9,$1)`, project, h.EnvID, run, step, in.VersionID, in.Version, in.ManifestRevisionID, max(in.Replicas, 1), in.Spec)
 }
 
@@ -415,7 +415,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				var status string
-				if err := h.DB.QueryRowContext(ctx, "SELECT status FROM delivery_v2_projects WHERE id=$1", project).Scan(&status); err != nil || status != workflow.StatusRunning {
+				if err := h.DB.QueryRowContext(ctx, "SELECT status FROM delivery_projects WHERE id=$1", project).Scan(&status); err != nil || status != workflow.StatusRunning {
 					t.Fatalf("pending project=%s err=%v", status, err)
 				}
 			}
@@ -439,7 +439,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			tgt = after.Steps[0].Targets[0]
 			var ok bool
 			if err := h.DB.QueryRowContext(ctx, `SELECT s.applied_run_id=$2 AND i.last_execution_id=$2 AND s.render_digest=i.artifact_digest AND i.running_replicas=3
- AND (NOT $3 OR i.param_snapshot_digest=(SELECT digest FROM delivery_v2_param_snapshots WHERE id='snapshot-retry')) AND i.running_spec='{"setting":"a"}'
+ AND (NOT $3 OR i.param_snapshot_digest=(SELECT digest FROM delivery_param_snapshots WHERE id='snapshot-retry')) AND i.running_spec='{"setting":"a"}'
  FROM delivery_k8s_applied_snapshots s JOIN delivery_live_inventory i USING(environment_id,service_name)
  WHERE s.environment_id=$1 AND s.service_name='web-a'`, h.EnvID, run.ID, managed).Scan(&ok); err != nil || !ok {
 				t.Fatalf("recovered=%t err=%v", ok, err)

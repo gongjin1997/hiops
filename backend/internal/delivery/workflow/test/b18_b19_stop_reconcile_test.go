@@ -114,7 +114,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 		t.Fatalf("D-15: stop with an unreachable kernel must report it, got %v", stopErr)
 	}
 	var afterFailedStop string
-	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id=$1`, proj.ID).Scan(&afterFailedStop); err != nil || afterFailedStop != workflow.StatusRunning {
+	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_projects WHERE id=$1`, proj.ID).Scan(&afterFailedStop); err != nil || afterFailedStop != workflow.StatusRunning {
 		t.Fatalf("D-15: project must stay running after a failed stop, got %q err=%v", afterFailedStop, err)
 	}
 
@@ -123,7 +123,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rowTx.ExecContext(ctx, `SELECT 1 FROM delivery_v2_projects WHERE id=$1 FOR UPDATE`, proj.ID); err != nil {
+	if _, err := rowTx.ExecContext(ctx, `SELECT 1 FROM delivery_projects WHERE id=$1 FOR UPDATE`, proj.ID); err != nil {
 		t.Fatal(err)
 	}
 	readCtx, cancelRead := context.WithTimeout(ctx, 5*time.Second)
@@ -634,11 +634,11 @@ func (p *stopProbe) Cancel(ctx context.Context, req execution.CancelRequest) err
 func seedStop(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 	t.Helper()
 	seedResolution(t, h, id)
-	planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_projects SET status='running' WHERE id=$1", id)
 	planExec(t, h.DB, "UPDATE exec_runs SET status='running' WHERE id=$1", id)
 	planExec(t, h.DB, "UPDATE exec_steps SET executor_type='d4Probe',status='running' WHERE id=$1", id)
 	planExec(t, h.DB, "UPDATE exec_targets SET external_ref='job',status='running' WHERE id=$1", id)
-	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_status='running' WHERE id=$1", id)
+	planExec(t, h.DB, "UPDATE delivery_plan_items SET execution_status='running' WHERE id=$1", id)
 }
 
 func assertStop(t *testing.T, h *sampleproduct.ClusterHarness, id, wantProject, wantRun string, successes int) {
@@ -646,11 +646,11 @@ func assertStop(t *testing.T, h *sampleproduct.ClusterHarness, id, wantProject, 
 	var status, run string
 	var events, audit, kernel int
 	err := h.DB.QueryRowContext(t.Context(), `SELECT p.status,r.status,
- (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND event_type='project.stopped'
+ (SELECT count(*) FROM delivery_events WHERE environment_id=$1 AND project_id=$2 AND event_type='project.stopped'
  AND status='stopped' AND payload->>'runId'=$2 AND payload->>'reason'='停止测试'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='execution.cancel')
- FROM delivery_v2_projects p JOIN exec_runs r ON r.id=p.id WHERE p.environment_id=$1 AND p.id=$2`,
+ FROM delivery_projects p JOIN exec_runs r ON r.id=p.id WHERE p.environment_id=$1 AND p.id=$2`,
 		h.EnvID, id).Scan(&status, &run, &events, &audit, &kernel)
 	if err != nil || status != wantProject || run != wantRun || events != successes || audit != successes || kernel != successes {
 		t.Errorf("%s project=%s run=%s events=%d audit=%d kernel=%d want=%s/%s/%d err=%v",
@@ -671,9 +671,9 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 	}}
 	h.Server.Execution.Registry.MustRegister(probe)
 	for _, tc := range []struct{ id, trigger string }{
-		{"state", "UPDATE ON delivery_v2_projects FOR EACH ROW WHEN (NEW.status='stopped')"},
-		{"event", "INSERT ON delivery_v2_events FOR EACH ROW WHEN (NEW.event_type='project.stopped')"},
-		{"item", "INSERT ON delivery_v2_events FOR EACH ROW WHEN (NEW.event_type='item.updated')"},
+		{"state", "UPDATE ON delivery_projects FOR EACH ROW WHEN (NEW.status='stopped')"},
+		{"event", "INSERT ON delivery_events FOR EACH ROW WHEN (NEW.event_type='project.stopped')"},
+		{"item", "INSERT ON delivery_events FOR EACH ROW WHEN (NEW.event_type='item.updated')"},
 		{"audit", "INSERT ON audit_env_events FOR EACH ROW WHEN (NEW.action='delivery.project.stop')"},
 		{"kernel", "INSERT ON audit_env_events FOR EACH ROW WHEN (NEW.action='execution.cancel')"},
 		{"foreign", ""},
@@ -691,7 +691,7 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 			case "wrong-kind":
 				planExec(t, h.DB, "UPDATE exec_runs SET kind='delivery_verify' WHERE id=$1", id)
 			case "verify":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verifying',verify_run_id=$1,execution_run_id='',current_step='verify' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET status='verifying',verify_run_id=$1,execution_run_id='',current_step='verify' WHERE id=$1", id)
 				planExec(t, h.DB, "UPDATE exec_runs SET kind='delivery_verify' WHERE id=$1", id)
 			case "queued":
 				planExec(t, h.DB, "UPDATE exec_targets SET status='pending',attempt_count=0,external_ref='' WHERE id=$1", id)
@@ -725,7 +725,7 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 				var updated, terminal int
 				err := h.DB.QueryRowContext(ctx, `SELECT
  count(*) FILTER (WHERE event_type='item.updated' AND status=$3 AND payload->>'planItemId'=$2),
- count(*) FILTER (WHERE event_type='execution.terminal') FROM delivery_v2_events
+ count(*) FILTER (WHERE event_type='execution.terminal') FROM delivery_events
  WHERE environment_id=$1 AND project_id=$2`, h.EnvID, id, wantRun).Scan(&updated, &terminal)
 				if err != nil || updated != 1 || terminal != 0 {
 					t.Errorf("wrong stop notifications item=%d terminal=%d err=%v", updated, terminal, err)
@@ -739,7 +739,7 @@ func TestDeliveryStopInterleavePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), h.Server.Workflows
 	for _, tc := range []struct{ name, update string }{
-		{"new-run", "UPDATE delivery_v2_projects SET execution_run_id='next' WHERE id=$1"},
+		{"new-run", "UPDATE delivery_projects SET execution_run_id='next' WHERE id=$1"},
 		{"same-run-retry", `INSERT INTO exec_events(run_id,environment_id,event_type)
  SELECT id,environment_id,'run.retried' FROM exec_runs WHERE id=$1`},
 	} {
@@ -792,7 +792,7 @@ func TestDeliveryStopIdlePostgres(t *testing.T) {
 			case "missing", "manual":
 				planExec(t, h.DB, "DELETE FROM exec_runs WHERE id=$1", id)
 				if id == "manual" {
-					planExec(t, h.DB, "UPDATE delivery_v2_projects SET execution_run_id='' WHERE id=$1", id)
+					planExec(t, h.DB, "UPDATE delivery_projects SET execution_run_id='' WHERE id=$1", id)
 				}
 			case "terminal", "other-owner":
 				planExec(t, h.DB, "UPDATE exec_runs SET status='failed' WHERE id=$1", id)
@@ -801,9 +801,9 @@ func TestDeliveryStopIdlePostgres(t *testing.T) {
 					planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other' WHERE id=$1", id)
 				}
 			case "verify-empty":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET status='verifying' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET status='verifying' WHERE id=$1", id)
 			case "stale-plan":
-				planExec(t, h.DB, "UPDATE delivery_v2_projects SET execution_run_id='missing-run' WHERE id=$1", id)
+				planExec(t, h.DB, "UPDATE delivery_projects SET execution_run_id='missing-run' WHERE id=$1", id)
 			case "kernel-missing":
 				service.ExecutionService = nil
 			}
@@ -821,7 +821,7 @@ func TestDeliveryStopIdlePostgres(t *testing.T) {
 				t.Fatalf("idle stop: project=%s err=%v", out.Status, err)
 			}
 			if err := h.DB.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2
+ (SELECT count(*) FROM delivery_events WHERE environment_id=$1 AND project_id=$2
     AND event_type='project.stopped' AND payload->>'reason'='操作员停止执行'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='delivery.project.stop'),
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action='execution.cancel')`,

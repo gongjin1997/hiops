@@ -169,11 +169,11 @@ func u01SeedExecRun(t *testing.T, db *sql.DB, envID, id, kind, sourceRef, status
 func u01SeedDeliveryProject(t *testing.T, db *sql.DB, envID, projID, status, execRunID string, createdAt time.Time) {
 	t.Helper()
 	ts := createdAt.UTC()
-	if _, err := db.Exec(`INSERT INTO delivery_v2_projects(
+	if _, err := db.Exec(`INSERT INTO delivery_projects(
  id, environment_id, name, product, scenario, target_version, status, execution_run_id, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,'sample-erp','deploy','1.1.0',$4,$5,'initial-admin',$6,$6)`,
 		projID, envID, "交付工程-"+projID, status, execRunID, ts); err != nil {
-		t.Fatalf("seed delivery_v2_projects %s: %v", projID, err)
+		t.Fatalf("seed delivery_projects %s: %v", projID, err)
 	}
 }
 
@@ -434,10 +434,10 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		const delivRunID = "u01-dedup-deliv-run"
 		u01SeedDeliveryProject(t, h.DB, envID, "u01-dedup-proj", "failed", delivRunID, ts)
 		u01SeedExecRun(t, h.DB, envID, delivRunID, execution.KindDeliveryPlan, "u01-dedup-proj", execution.StatusFailed, ts)
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,execution_status,execution_id)
+		if _, err := h.DB.Exec(`INSERT INTO delivery_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,execution_status,execution_id)
  VALUES('u01-pi-1','u01-dedup-proj',$1,1,'svc-a','host-a','host','install','succeeded',$2),
        ('u01-pi-2','u01-dedup-proj',$1,2,'svc-b','host-b','host','install','failed',$2)`, envID, delivRunID); err != nil {
-			t.Fatalf("seed delivery_v2_plan_items: %v", err)
+			t.Fatalf("seed delivery_plan_items: %v", err)
 		}
 		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-deliv-1", delivRunID, "success", ts)
 		u01SeedKernelOpsSubJob(t, h.DB, envID, "u01-kjob-deliv-2", delivRunID, "fail", ts)

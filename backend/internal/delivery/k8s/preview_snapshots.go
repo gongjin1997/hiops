@@ -40,10 +40,10 @@ const previewSpace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u200
 // 一个服务在一个工程里只有一个标准容器目标。只重试主机或其他服务时，
 // 容器继续使用原快照。此处只列当前关联的编号，预览时才解密。
 const previewSnapshotsSQL = `SELECT p.id,p.name,p.environment_id,p.product,s.id,p.created_at
- FROM delivery_v2_projects p
- LEFT JOIN delivery_v2_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
+ FROM delivery_projects p
+ LEFT JOIN delivery_plan_items i ON i.project_id=p.id AND i.environment_id=p.environment_id
     AND i.service_name=$8 AND i.target_key=$9 AND i.target_kind='container'
- JOIN delivery_v2_param_snapshots s ON s.project_id=p.id AND s.id=coalesce(i.param_snapshot_id,p.param_snapshot_id)
+ JOIN delivery_param_snapshots s ON s.project_id=p.id AND s.id=coalesce(i.param_snapshot_id,p.param_snapshot_id)
  WHERE p.environment_id=$1 AND p.product=$2
  AND p.id<>'' AND p.id=btrim(p.id,$7) AND p.id !~ '[[:cntrl:]]'
  AND lower(s.id) NOT IN ('','.','..','current')

@@ -138,7 +138,7 @@ const attentionSQL = `WITH tasks AS MATERIALIZED (
  SELECT 'manual_removal', i.item_id, i.service_name, COALESCE(i.started_at, snap.created_at, i.updated_at),
         0, i.project_id, i.project_name, i.target_key,'','','','',''
  FROM delivery_pending_removals i
- LEFT JOIN delivery_v2_param_snapshots snap ON snap.id=i.param_snapshot_id AND snap.project_id=i.project_id
+ LEFT JOIN delivery_param_snapshots snap ON snap.id=i.param_snapshot_id AND snap.project_id=i.project_id
  WHERE $3 AND i.environment_id=$1
  UNION ALL
  SELECT 'workflow_checkpoint',r.id||':'||s.key,'',

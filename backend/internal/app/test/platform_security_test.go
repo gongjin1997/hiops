@@ -1660,9 +1660,9 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
  ('f12-live','main','ops.command','running',$1,NULL)`, old)
 	exec(`INSERT INTO exec_events(run_id, environment_id, event_type) VALUES
  ('f12-old','main','run.started'), ('f12-old','main','run.finished'), ('f12-new','main','run.started'), ('f12-live','main','run.started')`)
-	exec(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status, finished_at) VALUES
+	exec(`INSERT INTO delivery_projects(id, environment_id, name, product, scenario, status, finished_at) VALUES
  ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
-	exec(`INSERT INTO delivery_v2_events(project_id, environment_id, event_type) VALUES
+	exec(`INSERT INTO delivery_events(project_id, environment_id, event_type) VALUES
  ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
 	if _, err := s.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 50); err != nil {
 		t.Fatal(err)
@@ -1680,13 +1680,13 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	if n := count(`SELECT count(*) FROM exec_events WHERE run_id IN ('f12-new','f12-live')`); n != 2 {
 		t.Fatalf("newer or unfinished run lost events: %d left", n)
 	}
-	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-done'`); n != 0 {
+	if n := count(`SELECT count(*) FROM delivery_events WHERE project_id='f12-done'`); n != 0 {
 		t.Fatalf("finished project kept %d events", n)
 	}
-	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-open'`); n != 1 {
+	if n := count(`SELECT count(*) FROM delivery_events WHERE project_id='f12-open'`); n != 1 {
 		t.Fatalf("open project lost events")
 	}
-	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
+	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_projects WHERE id LIKE 'f12-%'`); n != 5 {
 		t.Fatalf("runs or projects were removed: %d left", n)
 	}
 }

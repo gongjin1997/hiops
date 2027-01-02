@@ -353,7 +353,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 
 	// Inject a failure after the inventory event and delete, at the final
 	// project event, to prove that all the changes share the same transaction.
-	if _, err := h.DB.Exec(`ALTER TABLE delivery_v2_events ADD CONSTRAINT b13_confirm_failure
+	if _, err := h.DB.Exec(`ALTER TABLE delivery_events ADD CONSTRAINT b13_confirm_failure
  CHECK (event_type <> 'item.removed_confirmed')`); err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "b13_confirm_failure") {
 		t.Fatalf("expected injected confirmation failure, got %v", err)
 	}
-	if _, err := h.DB.Exec(`ALTER TABLE delivery_v2_events DROP CONSTRAINT b13_confirm_failure`); err != nil {
+	if _, err := h.DB.Exec(`ALTER TABLE delivery_events DROP CONSTRAINT b13_confirm_failure`); err != nil {
 		t.Fatal(err)
 	}
 	checkRemovalState(t, h, "web-svc", hosts[2], v100.ID, 0)
@@ -493,7 +493,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	checkRemovalState(t, h, "web-svc", hosts[1], "", 1)
 	checkRemovalState(t, h, "web-svc", hosts[0], v110.ID, 0)
 	var count int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.removed_confirmed'`, pAutoRM.ID).Scan(&count); err != nil || count != 1 {
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_events WHERE project_id=$1 AND event_type='item.removed_confirmed'`, pAutoRM.ID).Scan(&count); err != nil || count != 1 {
 		t.Errorf("confirmation events=%d, err=%v", count, err)
 	}
 }
@@ -1061,32 +1061,32 @@ func TestB12RollbackHistoryAndDriftPostgres(t *testing.T) {
 		}
 	}
 	t.Run("only_health_check_waived", func(t *testing.T) {
-		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET waived=true,check_status='waived' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
+		planExec(t, h.DB, "UPDATE delivery_plan_items SET waived=true,check_status='waived' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
 		checked := makeRegressionPlan(t, h, pv[0], "waived-check", workflow.ScenarioRollback, "db-ok")
 		if checked.ExecutableCount != 1 {
 			t.Error("a check waiver dropped a successful SQL migration from the rollback chain")
 		}
-		planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET waived=false,check_status='pending' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
+		planExec(t, h.DB, "UPDATE delivery_plan_items SET waived=false,check_status='pending' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'", pv[1].ID)
 	})
 	t.Run("missing_successful_edge", func(t *testing.T) {
-		if _, err := h.DB.Exec(`UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
+		if _, err := h.DB.Exec(`UPDATE delivery_plan_items SET execution_status='failed' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
 		checkSkip(t, "missing-edge")
-		if _, err := h.DB.Exec(`UPDATE delivery_v2_plan_items SET execution_status='succeeded' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
+		if _, err := h.DB.Exec(`UPDATE delivery_plan_items SET execution_status='succeeded' WHERE service_name='db-ok' AND to_version_id=$1 AND action='upgrade'`, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Run("conflicting_successful_edges", func(t *testing.T) {
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_projects (id,environment_id,name,product,scenario,status) VALUES ('ambiguous',$1,'conflict','b12-chain','upgrade','pending_acceptance')`, h.EnvID); err != nil {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_projects (id,environment_id,name,product,scenario,status) VALUES ('ambiguous',$1,'conflict','b12-chain','upgrade','pending_acceptance')`, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.DB.Exec(`INSERT INTO delivery_v2_plan_items (id,project_id,environment_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
+		if _, err := h.DB.Exec(`INSERT INTO delivery_plan_items (id,project_id,environment_id,service_name,target_key,target_kind,action,from_version,to_version,to_version_id,execution_status,finished_at)
  VALUES ('extra','ambiguous',$1,'db-ok','database:b12-chain/test','database','upgrade','1.1.5','1.1.0',$2,'succeeded',now())`, h.EnvID, pv[1].ID); err != nil {
 			t.Fatal(err)
 		}
 		checkSkip(t, "ambiguous-history")
-		if _, err := h.DB.Exec("DELETE FROM delivery_v2_projects WHERE id='ambiguous'"); err != nil {
+		if _, err := h.DB.Exec("DELETE FROM delivery_projects WHERE id='ambiguous'"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -1479,9 +1479,9 @@ func checkNoStart(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 	var clean bool
 	err := h.DB.QueryRow(`SELECT status='planned' AND NOT plan_frozen AND execution_run_id='' AND param_snapshot_id=''
  AND NOT EXISTS (SELECT 1 FROM exec_runs WHERE source_ref=$1)
- AND NOT EXISTS (SELECT 1 FROM delivery_v2_param_snapshots WHERE project_id=$1)
- AND NOT EXISTS (SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1 AND (execution_id<>'' OR attempt_count<>0))
- FROM delivery_v2_projects WHERE id=$1`, id).Scan(&clean)
+ AND NOT EXISTS (SELECT 1 FROM delivery_param_snapshots WHERE project_id=$1)
+ AND NOT EXISTS (SELECT 1 FROM delivery_plan_items WHERE project_id=$1 AND (execution_id<>'' OR attempt_count<>0))
+ FROM delivery_projects WHERE id=$1`, id).Scan(&clean)
 	if err != nil || !clean {
 		t.Fatalf("rejected start changed project or created snapshot, run or attempt: %v", err)
 	}
@@ -1647,9 +1647,9 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// Waived, completed and non-executing items must not require the second version.
 	lastID := plan.Items[2].ID
 	for _, change := range []string{"waived=true", "execution_status='succeeded'", "execution_status='succeeded_with_warnings'", "execution_status='skipped'", "action='skip'", "action='check'"} {
-		update("UPDATE delivery_v2_plan_items SET "+change+" WHERE id=$1", lastID)
+		update("UPDATE delivery_plan_items SET "+change+" WHERE id=$1", lastID)
 		checkStartGate(t, h, plan.ProjectID, true)
-		update(`UPDATE delivery_v2_plan_items SET waived=false, execution_status='pending', action='rollback' WHERE id=$1`, lastID)
+		update(`UPDATE delivery_plan_items SET waived=false, execution_status='pending', action='rollback' WHERE id=$1`, lastID)
 	}
 	precheck(pv[1])
 	update(`UPDATE delivery_precheck_runs SET environment_id='other' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[1].ID)
@@ -1667,13 +1667,13 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	checkStartGate(t, h, plan.ProjectID, true)
 
 	// 两台主机回滚到同一版本。第二台记录的版本号也必须与目标编号匹配。
-	update(`UPDATE delivery_v2_plan_items SET to_version='wrong-label' WHERE id=$1`, plan.Items[1].ID)
+	update(`UPDATE delivery_plan_items SET to_version='wrong-label' WHERE id=$1`, plan.Items[1].ID)
 	checkStartGate(t, h, plan.ProjectID, false)
 	h.API(http.MethodGet, base+"/delivery/projects/"+plan.ProjectID, nil, http.StatusOK, &detail)
 	if !maps.Equal(detail.PrecheckPassed, map[string]bool{pv[0].ID: false, pv[1].ID: true}) {
 		t.Errorf("inconsistent rollback target marked ready: %v", detail.PrecheckPassed)
 	}
-	update(`UPDATE delivery_v2_plan_items SET to_version=$2 WHERE id=$1`, plan.Items[1].ID, pv[0].Version)
+	update(`UPDATE delivery_plan_items SET to_version=$2 WHERE id=$1`, plan.Items[1].ID, pv[0].Version)
 	checkStartGate(t, h, plan.ProjectID, true)
 
 	key := h.Server.Sites.CredentialKey
@@ -1698,7 +1698,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`ALTER TABLE b12_broken_items RENAME TO delivery_precheck_items`)
 	precheck(pv[0])
 	checkStartGate(t, h, plan.ProjectID, true)
-	update(`UPDATE delivery_v2_plan_items SET to_version_id='' WHERE id=$1`, lastID)
+	update(`UPDATE delivery_plan_items SET to_version_id='' WHERE id=$1`, lastID)
 	if step := checkStartGate(t, h, plan.ProjectID, false); !strings.Contains(step.GateReason, "重新规划") {
 		t.Error("missing target ID must require replanning")
 	}
@@ -1708,7 +1708,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		t.Fatal("missing target ID must fail closed, even when the version label matches")
 	}
 	checkNoStart(t, h, plan.ProjectID)
-	update(`UPDATE delivery_v2_plan_items SET to_version_id=$1 WHERE id=$2`, pv[1].ID, lastID)
+	update(`UPDATE delivery_plan_items SET to_version_id=$1 WHERE id=$2`, pv[1].ID, lastID)
 
 	// Replace the plan between the real precheck and the project row lock.
 	// The logical digest is identical but the admitted plan item IDs changed.
@@ -1758,10 +1758,10 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// Only the health check failed on the sole instance of the second version.
 	// Its successful rollback still needs the receipt, artifacts and export.
 	reviewed := ""
-	if err := h.DB.QueryRow("SELECT id FROM delivery_v2_plan_items WHERE project_id=$1 AND target_key=$2", plan.ProjectID, hosts[2]).Scan(&reviewed); err != nil {
+	if err := h.DB.QueryRow("SELECT id FROM delivery_plan_items WHERE project_id=$1 AND target_key=$2", plan.ProjectID, hosts[2]).Scan(&reviewed); err != nil {
 		t.Fatal(err)
 	}
-	update("UPDATE delivery_v2_plan_items SET check_status='failed' WHERE id=$1", reviewed)
+	update("UPDATE delivery_plan_items SET check_status='failed' WHERE id=$1", reviewed)
 	var decision workflow.Project
 	h.API(http.MethodPost, projectPath+"/actions/waive", map[string]any{"planItemId": reviewed, "reason": "仅豁免健康检查"}, http.StatusOK, &decision)
 	if decision.Summary == nil || decision.Summary.SucceededItems != 3 || decision.Summary.WaivedItems != 0 || !decision.Summary.CanAccept || len(decision.Waivers) != 1 {
@@ -1772,7 +1772,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		h.API(http.MethodPost, projectPath+"/actions/accept", map[string]any{}, http.StatusUnprocessableEntity, nil)
 		var clean bool
 		if err := h.DB.QueryRow(`SELECT status='pending_acceptance' AND NOT EXISTS
- (SELECT 1 FROM delivery_acceptance_reports WHERE project_id=$1) FROM delivery_v2_projects WHERE id=$1`, plan.ProjectID).Scan(&clean); err != nil || !clean {
+ (SELECT 1 FROM delivery_acceptance_reports WHERE project_id=$1) FROM delivery_projects WHERE id=$1`, plan.ProjectID).Scan(&clean); err != nil || !clean {
 			t.Fatalf("invalid rollback accepted: %v", err)
 		}
 	}
@@ -1785,9 +1785,9 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`UPDATE delivery_version_artifacts SET artifact_id='wrong' WHERE version_id=$1`, pv[1].ID)
 	rejectAcceptance()
 	update(`UPDATE delivery_version_artifacts SET artifact_id=$2 WHERE version_id=$1`, pv[1].ID, pv[1].Artifacts[0].ID)
-	update(`UPDATE delivery_v2_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[2].ID, hosts[2])
+	update(`UPDATE delivery_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[2].ID, hosts[2])
 	rejectAcceptance()
-	update(`UPDATE delivery_v2_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[1].ID, hosts[2])
+	update(`UPDATE delivery_plan_items SET to_version_id=$2 WHERE project_id=$1 AND target_key=$3`, plan.ProjectID, pv[1].ID, hosts[2])
 	update(`UPDATE exec_runs SET source_ref='other' WHERE id=$1`, started.ExecutionRunID)
 	rejectAcceptance()
 	update(`UPDATE exec_runs SET source_ref=$2 WHERE id=$1`, started.ExecutionRunID, plan.ProjectID)

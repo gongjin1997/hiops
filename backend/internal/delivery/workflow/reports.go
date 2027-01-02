@@ -370,7 +370,7 @@ func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedge
  r.product, `+name+`, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
-JOIN delivery_v2_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
+JOIN delivery_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
 WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
  AND ($3='' OR r.version=$3 OR (r.scenario='rollback' AND r.snapshot_json->'rollbackVersions' @> jsonb_build_array(jsonb_build_object('version',$3::text))))
  AND ($5::text='' OR strpos(lower(r.product),lower($5))>0 OR strpos(lower(r.version),lower($5))>0 OR strpos(lower(p.name),lower($5))>0

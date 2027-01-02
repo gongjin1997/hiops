@@ -44,16 +44,16 @@ func (v verificationChanges) applyTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if n == 0 {
 		return nil
 	}
-	// Retain the original evidence in delivery_v2_step_waivers. A new
+	// Retain the original evidence in delivery_step_waivers. A new
 	// check gets a new decision, without revoking an execution waiver.
 	if len(v.previousCheckWaivers) > 0 {
-		if err := writePlanRows(ctx, tx, len(v.previousCheckWaivers), `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, len(v.previousCheckWaivers), `UPDATE delivery_plan_items
  SET waived=false,waive_reason='',waived_by='',waived_at=NULL
  WHERE environment_id=$1 AND project_id=$2 AND id=ANY($3::text[]) AND waived`, envID, projectID, v.previousCheckWaivers); err != nil {
 			return err
 		}
 	}
-	return writePlanRows(ctx, tx, n, `UPDATE delivery_v2_plan_items AS i
+	return writePlanRows(ctx, tx, n, `UPDATE delivery_plan_items AS i
  SET check_status=q.state, check_details=q.details
  FROM (
    SELECT unnest($3::text[]) AS id, 'skipped' AS state, '{"message":"已下线实例无需健康检查"}'::jsonb AS details
@@ -309,7 +309,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID string, ac
 
 	// Bind the snapshot and run together. A synchronous verification has
 	// no active run, even when the project has been checked before.
-	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_projects
  SET status=$3, current_step=$4, verify_run_id=$5, param_snapshot_id=$6, plan_digest=$7, plan_frozen=$8, updated_at=now()
  WHERE environment_id=$1 AND id=$2`, envID, projectID, status, next, runID, proj.ParamSnapshotID, proj.PlanDigest, proj.PlanFrozen); err != nil {
 		return Project{}, planWriteError()

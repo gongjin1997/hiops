@@ -49,7 +49,7 @@ func readKitText(ctx context.Context, root *os.Root, key string) ([]byte, error)
 	return buf.Bytes(), nil
 }
 
-func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, batch *artifact.Batch) ([]VersionFile, error) {
+func (m *Manifest) stageFiles(ctx context.Context, root *os.Root, batch *artifact.Batch) ([]VersionFile, error) {
 	var files []VersionFile
 	for _, svc := range m.Services {
 		for _, ref := range svc.files() {
@@ -72,7 +72,7 @@ func (m *ManifestV2) stageFiles(ctx context.Context, root *os.Root, batch *artif
 	return files, nil
 }
 
-func (m *ManifestV2) stageManifest(ctx context.Context, root *os.Root, batch *artifact.Batch, service, rel string) (artifact.File, error) {
+func (m *Manifest) stageManifest(ctx context.Context, root *os.Root, batch *artifact.Batch, service, rel string) (artifact.File, error) {
 	data, err := readKitText(ctx, root, rel)
 	if err != nil {
 		return artifact.File{}, err
@@ -151,7 +151,7 @@ func (a ArtifactEntry) inspect(ctx context.Context, src *os.Root, buf []byte) (i
 	return n, sum, err
 }
 
-func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, batch *artifact.Batch, m *ManifestV2) error {
+func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, batch *artifact.Batch, m *Manifest) error {
 	templates := make(map[string][]*ServiceSpec)
 	for i := range m.Services {
 		svc := &m.Services[i]
@@ -186,7 +186,7 @@ func (s *Service) stageArtifacts(ctx context.Context, root *os.Root, batch *arti
 
 // Parse only templates that are actually used. Check the hash of the
 // decoded stream against the same manifest as the persisted bytes.
-func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, batch *artifact.Batch, m *ManifestV2, consumers []*ServiceSpec) (artifact.File, error) {
+func (a ArtifactEntry) stage(ctx context.Context, root *os.Root, batch *artifact.Batch, m *Manifest, consumers []*ServiceSpec) (artifact.File, error) {
 	f, size, err := a.openSource(root)
 	if err != nil {
 		return artifact.File{}, err
