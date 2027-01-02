@@ -227,9 +227,9 @@ class CiE2EScriptTest(unittest.TestCase):
                 return path
 
             write("scripts/package", (SCRIPTS_DIR / "package").read_text()).chmod(0o700)
-            for name in ("local", "backup", "restore", "restore-host-content", "artifact-transfer", "local-minio", "artifacts"):
+            for name in ("local", "backup", "restore", "restore-host-content", "artifact-transfer", "local-minio", "artifacts", "kubernetes-media"):
                 write("scripts/" + name, name)
-            for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview"):
+            for name in ("用户手册", "交付清单格式", "运维手册", "接口文档", "开发指南", "配置说明", "架构", "architecture/overview", "examples/README"):
                 write("docs/" + name + ".md", name)
             write("docs/发行包使用.md", "[交付清单](交付清单格式.md)")
             license_path = "backend/internal/deploy/foundation/redis/LICENSE"
@@ -267,6 +267,7 @@ func main(){
                 self.assertEqual(bundle.extractfile("hiops/REVISION").read().strip(), commit)
                 self.assertEqual(bundle.extractfile("hiops/licenses/open-hand-middleware.txt").read(), license_body)
                 self.assertEqual(bundle.extractfile("hiops/docs/交付清单格式.md").read().decode(), "交付清单格式")
+                self.assertEqual(bundle.extractfile("hiops/docs/examples/README.md").read().decode(), "examples/README")
                 self.assertIn("(docs/交付清单格式.md)", bundle.extractfile("hiops/README.md").read().decode())
                 binary = bundle.extractfile("hiops/bin/hiops").read()
                 self.assertEqual(hashlib.sha256(binary).hexdigest(), manifest["binarySha256"])

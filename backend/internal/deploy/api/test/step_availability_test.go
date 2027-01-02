@@ -211,7 +211,7 @@ type availabilityScript struct {
 
 func newAvailabilityScript(h *sampleproduct.ClusterHarness, env string) availabilityScript {
 	var script availabilityScript
-	h.API(http.MethodPost, "/api/v1/environments/"+env+"/ops/scripts", stepMap{"scriptName": "ready", "type": "shell", "content": "echo ready"}, http.StatusCreated, &script)
+	h.API(http.MethodPost, "/api/v1/environments/"+env+"/ops/scripts", stepMap{"scriptName": "ready", "type": "shell", "uploadId": h.UploadScriptTo(env, "echo ready")}, http.StatusCreated, &script)
 	return script
 }
 
@@ -220,7 +220,7 @@ func (s *availabilityScript) revoke(h *sampleproduct.ClusterHarness, env string)
 }
 
 func (s *availabilityScript) restore(h *sampleproduct.ClusterHarness, env string) {
-	h.API(http.MethodPut, "/api/v1/environments/"+env+"/ops/scripts/"+s.ID, stepMap{"revision": s.Revision, "scriptName": "ready", "type": "shell", "content": "echo ready"}, http.StatusOK, s)
+	h.API(http.MethodPut, "/api/v1/environments/"+env+"/ops/scripts/"+s.ID, stepMap{"revision": s.Revision, "scriptName": "ready", "type": "shell", "uploadId": h.UploadScriptTo(env, "echo ready")}, http.StatusOK, s)
 }
 
 func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {

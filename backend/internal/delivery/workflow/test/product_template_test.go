@@ -41,7 +41,7 @@ func prepareDatabaseAddress(t *testing.T, h *sampleproduct.ClusterHarness) {
 		var reg ops.ScriptSummary
 		h.API("POST", env+"/ops/scripts", obj{
 			"scriptName": name, "executeUser": who.Username, "type": "shell",
-			"content":    fmt.Sprintf("set -eu\npath=%q\n%s\n", file, cmd),
+			"uploadId":   h.UploadScript(fmt.Sprintf("set -eu\npath=%q\n%s\n", file, cmd)),
 			"paramRules": map[string]string{"DB_HOST": "^[a-z][a-z0-9.-]{1,63}$"},
 		}, 201, &reg)
 		return obj{"key": name, "type": "script", "name": name, "config": obj{

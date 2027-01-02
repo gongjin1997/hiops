@@ -905,7 +905,7 @@ func (p *Project) availableCommands(sum ProjectSummary, precheckOK bool) []strin
 // 子查询里把版本表的 product 改了名，外层没有别名的 product 才不会指到版本表。
 func productName(product, versionID string) string {
 	return `coalesce((SELECT v.name FROM (SELECT id, name, created_at, product AS versioned
- FROM delivery_product_versions WHERE status='ready') v
+ FROM delivery_product_versions) v
  WHERE v.versioned=` + product + ` ORDER BY v.id=` + versionID + ` DESC, v.created_at DESC, v.id DESC LIMIT 1), '')`
 }
 

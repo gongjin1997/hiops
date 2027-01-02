@@ -89,7 +89,7 @@ func TestServiceChecksWithRealAgent(t *testing.T) {
 	scriptDigest := hex.EncodeToString(sum[:])
 
 	if _, err := s.DB.Exec(`INSERT INTO ops_scripts(environment_id,id,script_name,script_desc,type,file_id,sha256,execute_user,param_rules,script_status,grade,created_by,created_date,approved_by,approved_at)
- VALUES('main','chk-script-1','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
+ VALUES('main','chk-script-1','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','ordinary','initial-admin',now(),'initial-admin',now())`, testkit.ScriptFile(t, s.DB, "main", scriptContent), scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
 

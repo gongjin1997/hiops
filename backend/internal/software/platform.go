@@ -50,7 +50,7 @@ func DecodePlatform(data []byte) (*TargetPlatform, error) {
 	}
 	var p TargetPlatform
 	if json.Unmarshal(data, &p) != nil || !p.Valid() {
-		return nil, errors.New("invalid software platform")
+		return nil, errors.New("安装包的目标平台无效")
 	}
 	return &p, nil
 }

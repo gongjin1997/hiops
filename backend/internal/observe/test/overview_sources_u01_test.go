@@ -12,6 +12,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -102,11 +103,11 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
  ('stack-check',$1,'stack','deployed-stack','failed',$2), ('pending',$1,'manual','','pending_config',$2)`, env, when)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'passed')`)
 		// Node-side checks and kernel transports belong to the parent operation.
-		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline) VALUES
- ($1,'check-job','check','check','fail','{"serviceCheck":{}}','initial-admin',NULL,'manual/test/1',$2,$2),
- ($1,'collect','collect','pushfile','fail','{}','initial-admin','run-collect','collect-file',$2,$2),
- ($1,'kernel','dispatch','sendfile','fail','{}','execution-kernel','run-file','send',$2,$2),
- ($1,'cmd','restart','runscript','fail','{}','initial-admin',NULL,'stack-cmd/stack/cmd',$2,$2)`, env, when)
+		u01Exec(t, h.DB, `INSERT INTO ops_jobs(environment_id,id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline,file_scope,file_id,digest,size_bytes) VALUES
+ ($1,'check-job','check','check','fail','{"serviceCheck":{}}','initial-admin',NULL,'manual/test/1',$2,$2,NULL,NULL,NULL,NULL),
+ ($1,'collect','collect','pushfile','fail','{}','initial-admin','run-collect','collect-file',$2,$2,NULL,NULL,NULL,NULL),
+ ($1,'kernel','dispatch','sendfile','fail','{}','execution-kernel','run-file','send',$2,$2,$1,$3,'sent',4),
+ ($1,'cmd','restart','runscript','fail','{}','initial-admin',NULL,'stack-cmd/stack/cmd',$2,$2,NULL,NULL,NULL,NULL)`, env, when, testkit.ScriptFile(t, h.DB, env, "sent"))
 		ov, _ := u01GetOverview(t, h, env, "")
 		u01AssertDay(t, "standalone checks and command", u01DayIndex(ov.Days), when.Format(time.DateOnly), 5, 1, 3)
 	})

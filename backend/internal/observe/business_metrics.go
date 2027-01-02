@@ -193,7 +193,7 @@ func (q queueMetrics) readPrechecks(ctx context.Context, tx *sql.Tx, report *Bus
  SELECT * FROM failed ORDER BY created_at DESC,id DESC LIMIT 100
 )
 SELECT latest.id,latest.environment_id,latest.product,coalesce(v.name,''),latest.version_id,coalesce(v.version,''),latest.failed_count,latest.created_at,`+project+`,0 AS total
-FROM latest LEFT JOIN delivery_product_versions v ON v.id=latest.version_id AND v.product=latest.product AND v.status='ready'
+FROM latest LEFT JOIN delivery_product_versions v ON v.id=latest.version_id AND v.product=latest.product
 UNION ALL
 SELECT '',environment_id,'','','','',0,now(),'',count(*) FROM failed GROUP BY environment_id
 ORDER BY total,created_at DESC,id DESC`, report.EnvID)

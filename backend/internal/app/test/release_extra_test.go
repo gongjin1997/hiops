@@ -516,7 +516,7 @@ func TestReleaseArtifactManifestsPostgres(t *testing.T) {
 	if big["packageFormat"] != "executable" || big["size"] != float64(len(large)) {
 		t.Fatalf("large upload metadata: %v", big)
 	}
-	upload("big-app", "again.bin", large, http.StatusConflict)
+	upload("big-app", "big.bin", large, http.StatusConflict)
 
 	var manifests, parts int
 	if err := s.DB.QueryRow(`SELECT count(DISTINCT f.id),count(p.file_id) FROM artifact_files f JOIN artifact_parts p ON p.file_id=f.id WHERE f.published_at IS NOT NULL`).Scan(&manifests, &parts); err != nil || manifests != 2 || parts != 3 {

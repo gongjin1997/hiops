@@ -453,15 +453,15 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 
 func TestTemplatePreviewCrossEnvironmentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	source := "/api/v1/environments/" + h.EnvID
-	target := "/api/v1/environments/main"
+	const root = "/api/v1/environments/"
+	source, target := root+h.EnvID, root+"main"
 	register := func(env, user string) string {
 		t.Helper()
 		var reg struct{ ID string }
-		h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "setup-db", "type": "shell", "uploadId": h.UploadScript("echo setup"), "executeUser": user}, 201, &reg)
+		h.API("POST", root+env+"/ops/scripts", stepMap{"scriptName": "setup-db", "type": "shell", "uploadId": h.UploadScriptTo(env, "echo setup"), "executeUser": user}, 201, &reg)
 		return reg.ID
 	}
-	original, local := register(source, "installer"), register(target, "other")
+	original, local := register(h.EnvID, "installer"), register("main", "other")
 	cfg := stepMap{"scriptId": original, "execUser": "installer", "hosts": []string{"db-1"}}
 	var tpl deployapi.TemplateRecord
 	h.API("POST", source+"/deploy/templates", stepMap{"name": "database", "steps": []stepMap{{"type": "script", "name": "setup", "config": cfg}}}, 201, &tpl)
@@ -866,7 +866,7 @@ func TestRepositoryCandidatesContractPostgres(t *testing.T) {
 		}
 	}
 	props := live.Components.Schemas["DistributionFile"].(stepMap)["properties"].(stepMap)
-	if len(props) != 6 || props["sizeBytes"].(stepMap)["type"] != "integer" {
+	if len(props) != 7 || props["sizeBytes"].(stepMap)["type"] != "integer" || props["platform"] == nil {
 		t.Fatal("unexpected projection")
 	}
 }

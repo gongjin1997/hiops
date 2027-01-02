@@ -350,7 +350,14 @@ func (h *ClusterHarness) UploadDispatch(data []byte) string {
 
 func (h *ClusterHarness) UploadScript(body string) string {
 	h.T.Helper()
-	return h.upload("/ops/scripts/uploads", []byte(body))
+	return h.UploadScriptTo(h.EnvID, body)
+}
+
+// UploadScriptTo uploads into another environment. A receipt is bound to the
+// environment that took it.
+func (h *ClusterHarness) UploadScriptTo(env, body string) string {
+	h.T.Helper()
+	return testkit.UploadFile(h.T, "/api/v1/environments/"+env+"/ops/scripts/uploads", []byte(body), h.DoRaw)
 }
 
 func (h *ClusterHarness) UploadConfig(body string) string {
