@@ -12,7 +12,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/artifact"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 
@@ -110,7 +109,10 @@ func Upload(w http.ResponseWriter, r *http.Request, ns string) ([]Row, error) {
 	if err != nil || part.FormName() != "file" || !strings.HasSuffix(strings.ToLower(part.FileName()), ".xlsx") {
 		return nil, field(0, "file", "请选择一个 xlsx 文件")
 	}
-	data, err := artifact.Spool(part)
+	data, err := sheet.Spool(part)
+	if errors.Is(err, sheet.ErrTooLarge) {
+		return nil, field(0, "file", err.Error())
+	}
 	if err != nil {
 		return nil, field(0, "file", "工作簿暂存失败，请检查磁盘空间或重新选择文件")
 	}
@@ -188,6 +190,9 @@ func Parse(ctx context.Context, file *io.SectionReader, ns string) ([]Row, error
 	})
 	if errors.Is(err, sheet.ErrWorkbook) {
 		return nil, field(0, "file", "工作簿无效，请使用导出表头和单个工作表")
+	}
+	if errors.Is(err, sheet.ErrTooLarge) {
+		return nil, field(0, "file", err.Error())
 	}
 	if err != nil {
 		return nil, err

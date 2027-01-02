@@ -1,4 +1,5 @@
 import type { DictionaryPage, DictionaryImportResult } from '@/api/schema'
+import { maxSheetBytes } from '@/domain/Sheet/sheet'
 import { saveFile } from '@/lib/download'
 import { envApi } from '@/lib/env'
 import { api, type RequestOptions } from '@/lib/request/client'
@@ -63,7 +64,7 @@ export async function readSpace(s: Access, signal: AbortSignal) {
 }
 
 export const validFile = (file?: File): file is File =>
-  !!file && /\.xlsx$/i.test(file.name) && file.size > 0
+  !!file && /\.xlsx$/i.test(file.name) && file.size > 0 && file.size <= maxSheetBytes
 
 export async function importBook(s: Access, file: File, signal: AbortSignal) {
   check(s, signal, true)

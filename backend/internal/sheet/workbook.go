@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -17,6 +18,17 @@ import (
 // ErrWorkbook distinguishes a malformed file from validation errors returned
 // by the importing module.
 var ErrWorkbook = errors.New("工作簿无效")
+
+// ErrTooLarge 是文件或展开后的内容超出上限。
+var ErrTooLarge = errors.New("表格太大，文件和单元格内容各不能超过 64 MiB，请拆成几份")
+
+// 压缩和共享字符串都能让很小的文件展开成很大的内容，所以每一层各有上限。
+const (
+	maxFile = 64 << 20  // 上传的文件
+	maxText = 64 << 20  // 读出的单元格文字合计
+	maxPart = 128 << 20 // 工作簿里的一个部件解压后
+	maxItem = 4 << 20   // 一行，或一条共享字符串的 XML
+)
 
 // ReadWorkbook streams the first worksheet in workbook order, resolving its
 // actual package relationship (not the ZIP entry order or cached dimension).
@@ -93,31 +105,52 @@ func ReadWorkbook(ctx context.Context, source *io.SectionReader, single bool, vi
 			return err
 		}
 	}
-	number := 0
+	number, total := 0, 0
 	return book.each(worksheet, "worksheet", "sheetData", "row", func(d *xml.Decoder, s xml.StartElement) error {
-		var row struct {
-			Number int `xml:"r,attr"`
-			Cells  []struct {
+		next := number + 1
+		for _, a := range s.Attr {
+			if a.Name.Local == "r" {
+				var err error
+				if next, err = strconv.Atoi(a.Value); err != nil {
+					return ErrWorkbook
+				}
+			}
+		}
+		if next <= number || next > excelize.TotalRows {
+			return ErrWorkbook
+		}
+		number = next
+		var values []string
+		last, formula := 0, 0
+		// 逐格读取。整行一次解码时，几个字节的空单元格会占用上百字节内存。
+		for {
+			token, err := d.Token()
+			if err != nil {
+				return ErrWorkbook
+			}
+			if _, end := token.(xml.EndElement); end {
+				break
+			}
+			start, ok := token.(xml.StartElement)
+			if !ok {
+				continue
+			}
+			if start.Name.Local != "c" {
+				if d.Skip() != nil {
+					return ErrWorkbook
+				}
+				continue
+			}
+			var cell struct {
 				Coord   string    `xml:"r,attr"`
 				Type    string    `xml:"t,attr"`
 				Value   string    `xml:"v"`
 				Inline  textItem  `xml:"is"`
 				Formula *struct{} `xml:"f"`
-			} `xml:"c"`
-		}
-		if d.DecodeElement(&row, &s) != nil {
-			return ErrWorkbook
-		}
-		if row.Number == 0 {
-			row.Number = number + 1
-		}
-		if row.Number <= number || row.Number > excelize.TotalRows {
-			return ErrWorkbook
-		}
-		number = row.Number
-		values := make([]string, 0, len(row.Cells))
-		last, formula := 0, 0
-		for _, cell := range row.Cells {
+			}
+			if d.DecodeElement(&cell, &start) != nil {
+				return ErrWorkbook
+			}
 			col, n := last+1, number
 			if cell.Coord != "" {
 				var err error
@@ -154,6 +187,9 @@ func ReadWorkbook(ctx context.Context, source *io.SectionReader, single bool, vi
 			if !FitsCell(v) || strings.IndexByte(v, 0) >= 0 {
 				return ErrWorkbook
 			}
+			if total += len(v); total > maxText {
+				return ErrTooLarge
+			}
 			for len(values) < col-1 {
 				values = append(values, "")
 			}
@@ -163,26 +199,56 @@ func ReadWorkbook(ctx context.Context, source *io.SectionReader, single bool, vi
 	})
 }
 
+// 跳过的内容最多嵌套这么多层，解码器要为每层留一份记录。
+const maxDepth = 256
+
 type workbook struct {
 	ctx context.Context
 	zip *zip.Reader
 }
 
+// part 限制一个部件解压出的总量，以及当前这一项的大小。
+type part struct {
+	src         io.Reader
+	total, item int64
+	over        bool
+}
+
+func (p *part) Read(b []byte) (int, error) {
+	n := min(p.total, p.item)
+	if n <= 0 {
+		p.over = true
+		return 0, ErrTooLarge
+	}
+	got, err := p.src.Read(b[:min(int64(len(b)), n)])
+	p.total -= int64(got)
+	p.item -= int64(got)
+	return got, err
+}
+
 // Only open referenced XML parts. Skip drawings, media and other sheets
 // without decompressing them. Read through EOF for ZIP CRC verification.
-func (b workbook) each(name, root, section, tag string, handle func(*xml.Decoder, xml.StartElement) error) error {
+func (b workbook) each(name, root, section, tag string, handle func(*xml.Decoder, xml.StartElement) error) (err error) {
 	file, err := b.zip.Open(name)
 	if err != nil {
 		return ErrWorkbook
 	}
 	defer file.Close()
-	input := bufio.NewReader(file)
+	src := &part{src: file, total: maxPart, item: maxItem}
+	defer func() {
+		if src.over {
+			err = ErrTooLarge
+		}
+	}()
+	input := bufio.NewReader(src)
 	if bom, _ := input.Peek(3); string(bom) == "\uFEFF" {
 		_, _ = input.Discard(3)
 	}
 	d := xml.NewDecoder(input)
 	var seen, inRoot, inSection bool
+	skipped := 0
 	for {
+		src.item = maxItem
 		if err = b.ctx.Err(); err != nil {
 			return err
 		}
@@ -195,6 +261,12 @@ func (b workbook) each(name, root, section, tag string, handle func(*xml.Decoder
 		}
 		switch t := token.(type) {
 		case xml.StartElement:
+			if skipped > 0 {
+				if skipped++; skipped > maxDepth {
+					return ErrWorkbook
+				}
+				continue
+			}
 			switch {
 			case !inRoot:
 				if seen || t.Name.Local != root {
@@ -208,12 +280,12 @@ func (b workbook) each(name, root, section, tag string, handle func(*xml.Decoder
 					return err
 				}
 			default:
-				if err := d.Skip(); err != nil {
-					return ErrWorkbook
-				}
+				skipped = 1
 			}
 		case xml.EndElement:
-			if inSection {
+			if skipped > 0 {
+				skipped--
+			} else if inSection {
 				inSection = false
 			} else {
 				inRoot = false

@@ -7,6 +7,9 @@ import { api, type Query } from '@/lib/request/client'
 
 export type { ImportLine, ImportResult }
 
+/** 服务端 backend/internal/sheet 的上传上限。 */
+export const maxSheetBytes = 64 * 1024 * 1024
+
 export interface SheetSource {
   /** 接口前缀，如 /hosts */
   path: string

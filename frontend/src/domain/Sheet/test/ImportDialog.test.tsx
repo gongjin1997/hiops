@@ -3,11 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
+import { toast } from '@/kit'
 import { ApiError } from '@/lib/request/errors'
 import { api } from '@/lib/request/client'
 import * as files from '@/lib/download'
 import { ImportDialog } from '../ImportDialog'
-import type { ImportResult } from '../sheet'
+import { maxSheetBytes, type ImportResult } from '../sheet'
 
 const T = msg.sheet
 const base: ImportResult = {
@@ -121,6 +122,16 @@ describe('ImportDialog', () => {
     await screen.findByText(T.stale)
     expect(done).not.toHaveBeenCalled()
     expect(sent(2).get('previewId')).toBeNull()
+  })
+
+  it('超过大小上限的文件不上传，当场说明', () => {
+    const warn = vi.spyOn(toast, 'warning')
+    const big = file()
+    Object.defineProperty(big, 'size', { value: maxSheetBytes + 1 })
+    mount()
+    pick(big)
+    expect(warn).toHaveBeenCalledWith(T.tooLarge)
+    expect(post).not.toHaveBeenCalled()
   })
 
   it('文件读不懂时留在选文件这一步，写明原因', async () => {

@@ -13,6 +13,7 @@ export const sheet = {
   dropHere: '松开就读取',
   accept: '支持 .xlsx 和 .csv，一次最多 2000 行',
   oneFile: '一次只能导入一个文件',
+  tooLarge: '文件不能超过 64 MiB，请拆成几份',
   rules: [
     '导出的表格改完可以直接导入。',
     '按名称认：平台里没有的新增，已经有的修改。',

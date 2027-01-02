@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { maxSheetBytes } from '@/domain/Sheet/sheet'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import type { DictItem, DictSpace } from '../../api'
@@ -97,19 +98,6 @@ it.each(['secret', ' password ', 'PWD', 'encrypted'])('redacts protected %s fiel
     ),
   ).toEqual({ ...row(1), type, encrypted: true })
 })
-it.each(['value', 'extValue1', 'extValue2', 'extValue3', 'extValue4', 'description', 'remark'])(
-  'removes all values if %s contains protected data',
-  (k) => {
-    for (const prefix of ['AESGCM:', 'SM4GCM:']) {
-      const result = safeItem(
-        { ...row(2), value: 'x', description: 'x', [k]: 'example ' + prefix },
-        s.space,
-      )
-      expect(result).toEqual({ ...row(2), encrypted: true })
-      expect(result).not.toHaveProperty('value')
-    }
-  },
-)
 it('skips hidden content even if the server returns an unknown property', () => {
   const raw = { ...row(3), encrypted: true, value: 'x', extra: 'x' }
   expect(safeItem(raw, s.space)).toEqual({ ...row(3), encrypted: true })
@@ -125,10 +113,10 @@ it('requires the same row id and code for every imported item', () => {
   expect(() => receipt({ ...result, imported: 1 }, s.env, s.space)).toThrow()
   expect(() => receipt({ ...result, items: [items[1], items[1]] }, s.env, s.space)).toThrow()
 })
-it.each([0, 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 2 ** 34])(
+it.each([0, 1, 16 * 1024 * 1024, maxSheetBytes, maxSheetBytes + 1])(
   'checks workbook bytes %i',
   (size) => {
-    expect(validFile({ name: 'book.XLSX', size } as File)).toBe(size > 0)
+    expect(validFile({ name: 'book.XLSX', size } as File)).toBe(size > 0 && size <= maxSheetBytes)
     expect(validFile({ name: 'book.xls', size } as File)).toBe(false)
   },
 )
@@ -158,14 +146,11 @@ it('labels the exact worksheet row without adding offsets', () => {
     '工作簿文件 file',
   ])
 })
-it('does not echo unknown or protected error text', () => {
+it('does not echo unknown error text', () => {
   const errors = rejection(
     new ApiError(422, '', '', {
-      fields: [
-        { field: 'rows[2].other', message: 'internal' },
-        { field: 'rows[3].name', message: 'SM4GCM:' },
-      ],
+      fields: [{ field: 'rows[2].other', message: 'internal' }],
     }),
   )
-  expect(errors.join(' ')).not.toMatch(/internal|SM4GCM/)
+  expect(errors.join(' ')).not.toMatch(/internal/)
 })

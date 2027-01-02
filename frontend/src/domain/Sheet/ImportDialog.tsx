@@ -30,6 +30,7 @@ import {
   importSheet,
   saveTemplate,
   type SheetSource,
+  maxSheetBytes,
 } from './sheet'
 
 const T = msg.sheet
@@ -148,6 +149,7 @@ export function ImportDialog({
 
   const pick = (files: File[]) => {
     if (files.length > 1) return void toast.warning(T.oneFile)
+    if (files[0]?.size > maxSheetBytes) return void toast.warning(T.tooLarge)
     if (files[0]) void check(files[0])
   }
 

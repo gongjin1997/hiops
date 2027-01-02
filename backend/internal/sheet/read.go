@@ -59,7 +59,7 @@ func (r Row) Text(key string) (text string, written bool) {
 
 // SheetImportRequest 是导入接口的请求。
 type SheetImportRequest struct {
-	File      string `json:"file" label:"表格文件" format:"binary" required:"true" desc:".xlsx 或 .csv。只读第一个工作表，按表头认列，顺序不限"`
+	File      string `json:"file" label:"表格文件" format:"binary" required:"true" desc:".xlsx 或 .csv。不超过 64 MiB。只读第一个工作表，按表头认列，顺序不限"`
 	PreviewID string `json:"previewId,omitempty" label:"预览编号" desc:"不带时只预览，不写入；带上预览返回的编号时写入"`
 }
 
@@ -144,7 +144,10 @@ func (u *Upload) take(ctx context.Context, part *multipart.Part) error {
 			return problem("一次只能导入一个文件")
 		}
 		u.hasFile = true
-		file, err := artifact.Spool(part)
+		file, err := Spool(part)
+		if errors.Is(err, ErrTooLarge) {
+			return problem(err.Error())
+		}
 		if err != nil {
 			return problem("文件暂存失败，请检查磁盘空间或重新选择文件")
 		}
@@ -167,6 +170,16 @@ func (u *Upload) take(ctx context.Context, part *multipart.Part) error {
 		return problem("请选择要导入的表格")
 	}
 	return nil
+}
+
+// Spool 把上传的表格存成临时文件。超出上限时不再往下收。
+func Spool(src io.Reader) (*artifact.Snapshot, error) {
+	file, err := artifact.Spool(io.LimitReader(src, maxFile+1))
+	if err == nil && file.Size() > maxFile {
+		_ = file.Close()
+		return nil, ErrTooLarge
+	}
+	return file, err
 }
 
 // ParseForTest 读一份表格的内容，不经过 HTTP。
@@ -213,6 +226,9 @@ func (u *Upload) parse(ctx context.Context, src *io.SectionReader) error {
 		err = ReadWorkbook(ctx, src, false, func(n int, cells []string, _ int) error { return row(n, cells) })
 		if errors.Is(err, ErrWorkbook) {
 			return problem("表格打不开，请用 Excel 或 WPS 重新保存为 .xlsx")
+		}
+		if errors.Is(err, ErrTooLarge) {
+			return problem(err.Error())
 		}
 	case "\xD0\xCF\x11\xE0":
 		return problem("这是旧版 .xls，或者加了密码的表格。请另存为 .xlsx 再导入")
