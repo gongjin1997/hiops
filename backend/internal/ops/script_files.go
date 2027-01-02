@@ -69,7 +69,7 @@ func (a ScriptRegistryAPI) scriptContent(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ext := ".sh"
-	if agentproto.CanonicalScriptType(row.Type) == "python" {
+	if row.Type == "python" {
 		ext = ".py"
 	}
 	reader.Serve(w, r, row.Name+ext)
@@ -95,7 +95,7 @@ func (s *Service) scriptRegistryFile(w http.ResponseWriter, r *http.Request) {
 		var current scriptread.File
 		err = tx.QueryRowContext(ctx, `SELECT file_id,file_scope,file_digest,size_bytes FROM ops_script_sources
          WHERE environment_id=$1 AND script_status='approved' AND lower(sha256)=$2
-         AND file_digest=$2 AND text_nonblank AND registry_revision>0 AND lower(type) IN ('shell','sh','python','python3')
+         AND file_digest=$2 AND text_nonblank AND registry_revision>0
          ORDER BY id LIMIT 1`, node.project, digest).Scan(&current.ID, &current.Scope, &current.Digest, &current.Size)
 		if errors.Is(err, sql.ErrNoRows) {
 			return &httpx.ReleaseError{Status: 404, Message: "脚本未登记或已停用"}

@@ -266,9 +266,7 @@ func TestScriptCandidateRegistrationPostgres(t *testing.T) {
 		{"future", "approved_at=now()+interval '1 day'", false},
 		{"infinite", "approved_at='infinity'", false},
 		{"spaces", "file_id=$1,sha256=encode(sha256('   '::bytea),'hex')", false},
-		{"no_type", "type=NULL", false},
-		{"padded_type", "type=' shell '", false},
-		{"registered", "type='Python3',registry_revision=9", true},
+		{"registered", "type='python',registry_revision=9", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			statusSQL(t, f.db, `UPDATE ops_scripts SET type='shell',file_id=$1,
@@ -297,7 +295,7 @@ func TestScriptCandidateRegistrationPostgres(t *testing.T) {
 
 func TestScriptNodeInvalidRegistrationPostgres(t *testing.T) {
 	f := newStatusFixture(t)
-	for _, expr := range []string{"sha256=repeat('a',64)", "script_status='revoked'", "type='unknown'", "registry_revision=0", "registry_revision=10"} {
+	for _, expr := range []string{"sha256=repeat('a',64)", "script_status='revoked'", "registry_revision=0", "registry_revision=10"} {
 		statusSQL(t, f.db, "UPDATE ops_scripts SET "+expr)
 		statusRead(t, f.mux, nil, statusPath, 409, "")
 		statusSQL(t, f.db, "UPDATE ops_scripts SET sha256=encode(sha256('registry-demo'::bytea),'hex'),type='shell',script_status='approved',registry_revision=7")

@@ -54,7 +54,6 @@ const registrationIssue = `CASE
  WHEN s.registry_revision NOT BETWEEN 1 AND coalesce(m.revision,1)
       OR s.approved_at IS NOT NULL AND (NOT isfinite(s.approved_at) OR s.approved_at>now())
       THEN '脚本登记版本或时间无效，请前往脚本仓库重新登记'
- WHEN lower(coalesce(s.type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
  WHEN NOT s.text_nonblank OR lower(s.sha256) <> s.file_digest
       THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
  ELSE '' END`

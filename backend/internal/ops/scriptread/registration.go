@@ -40,7 +40,6 @@ func read(src *sql.Row) (Registration, error) {
 	if err := src.Scan(&row.ScriptID, &row.Name, &row.ScriptType, &row.User, &row.ScriptDigest, &row.Source.ID, &row.Source.Scope, &row.Source.Digest, &row.Source.Size, &nonblank, &row.Rules, &status, &row.ScriptRevision); err != nil {
 		return Registration{}, err
 	}
-	row.ScriptType = agentproto.CanonicalScriptType(row.ScriptType)
 	switch {
 	case status != Approved:
 		return Registration{}, httpx.Rejection(fmt.Sprintf("脚本当前状态为「%s」，尚未登记为可执行", StatusLabel(status)))
@@ -64,7 +63,7 @@ func ResolveCommand(ctx context.Context, tx *sql.Tx, env, digest, id, name, kind
 	if err != nil {
 		return Registration{}, err
 	}
-	if row.Name != name || row.ScriptDigest != digest || row.ScriptType != agentproto.CanonicalScriptType(kind) || row.User != "" && row.User != account {
+	if row.Name != name || row.ScriptDigest != digest || row.ScriptType != kind || row.User != "" && row.User != account {
 		return Registration{}, sql.ErrNoRows
 	}
 	return row, nil

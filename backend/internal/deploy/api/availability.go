@@ -45,7 +45,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string) (*step
  EXISTS(SELECT 1 FROM ops_scripts s
  JOIN ops_node_script_sync a ON a.environment_id=s.environment_id AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
- WHERE s.environment_id=$1 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ WHERE s.environment_id=$1 AND s.script_status='approved' AND s.execute_user<>'' AND s.type='shell'
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&agent, &clusterConfig, &script, &synced)
 	if err != nil {
 		return nil, err

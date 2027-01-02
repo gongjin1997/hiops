@@ -103,17 +103,8 @@ func ScriptContentDigest(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CanonicalScriptType normalizes shell/python aliases.
-func CanonicalScriptType(scriptType string) string {
-	switch strings.ToLower(strings.TrimSpace(scriptType)) {
-	case "shell", "sh":
-		return "shell"
-	case "python", "python3":
-		return "python"
-	default:
-		return strings.ToLower(strings.TrimSpace(scriptType))
-	}
-}
+// ValidScriptType names the interpreters a node can run.
+func ValidScriptType(scriptType string) bool { return scriptType == "shell" || scriptType == "python" }
 
 // IsScriptIdentifier checks the spelling without accepting a reserved name for use.
 func IsScriptIdentifier(name string) bool {
@@ -237,8 +228,7 @@ func SignScriptRegistry(reg *SignedScriptRegistry, signingKey []byte) error {
 	copy(normalized, reg.Scripts)
 	for i := range normalized {
 		entry := &normalized[i]
-		entry.ScriptType = CanonicalScriptType(entry.ScriptType)
-		if entry.ScriptType != "shell" && entry.ScriptType != "python" {
+		if !ValidScriptType(entry.ScriptType) {
 			return errors.New("脚本登记包含不支持的脚本类型")
 		}
 		if !ValidSHA256(entry.Digest) || entry.SizeBytes <= 0 {
@@ -334,8 +324,7 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, sign
 			return errors.New("节点脚本登记编号或修订号无效")
 		}
 		seen[entry.ScriptID] = true
-		st := CanonicalScriptType(entry.ScriptType)
-		if st != "shell" && st != "python" {
+		if !ValidScriptType(entry.ScriptType) {
 			return errors.New("节点脚本登记缓存包含不支持的脚本类型")
 		}
 		if !ValidSHA256(entry.Digest) || entry.SizeBytes <= 0 {

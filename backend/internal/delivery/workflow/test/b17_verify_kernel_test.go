@@ -392,8 +392,8 @@ func TestDeliveryCheckScriptActionPostgres(t *testing.T) {
 	if err != nil || !result.Done || result.Status != execution.StatusFailed || !strings.Contains(result.Message, "同名") {
 		t.Fatalf("accepted ambiguous check: %+v %v", result, err)
 	}
-	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,service_name,file_id,sha256)
- SELECT 'check','v-health','health','api',$2,sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID, testkit.ScriptFile(t, env, "", body))
+	planExec(t, env, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_type,service_name,file_id,sha256)
+ SELECT 'check','v-health','health','shell','api',$2,sha256 FROM ops_scripts WHERE environment_id=$1 AND id='health'`, h.EnvID, testkit.ScriptFile(t, env, "", body))
 	planExec(t, env, `INSERT INTO delivery_version_script_links(environment_id,version_id,script_name,sha256,ops_script_id,execute_user,reused_existing)
  SELECT $1,version_id,script_name,sha256,'health','',true FROM delivery_version_scripts WHERE id='check'`, h.EnvID)
 	verify := func(product, service, envID string, ok bool) {

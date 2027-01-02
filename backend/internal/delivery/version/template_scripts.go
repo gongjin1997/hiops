@@ -67,8 +67,8 @@ type bundledScript struct {
 
 // 不把脚本正文复制到执行输入。模板与清单同时提供安装脚本时必须指向同一个摘要。
 func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m *Manifest, svc *ServiceSpec, visible map[string]ParamDefinition) error {
-	typ := agentproto.CanonicalScriptType(in.Type)
-	if typ != "" && typ != "shell" && typ != "python" {
+	typ := in.Type
+	if typ != "" && !agentproto.ValidScriptType(typ) {
 		return errors.New("只支持 Shell 或 Python 脚本")
 	}
 	digest := strings.ToLower(in.Digest)
@@ -119,14 +119,13 @@ func (tpl *bundledTemplate) bindScript(i int, terminal bool, in bundledScript, m
 		_, _ = probe.Write([]byte(sc.inline))
 		sc.referenced = probe.used(typ)
 	}
-	kind := agentproto.CanonicalScriptType(sc.Type)
-	if typ != "" && kind != typ {
+	if typ != "" && sc.Type != typ {
 		return errors.New("模板与版本脚本的语言不一致")
 	}
 	cfg := st.Config
 	// 执行只引用版本脚本，模板摘要通过脚本摘要覆盖正文变化。
 	delete(cfg, "scriptContent")
-	cfg["scriptType"], cfg["scriptDigest"], cfg["scriptName"] = kind, sc.SHA256, sc.Name
+	cfg["scriptType"], cfg["scriptDigest"], cfg["scriptName"] = sc.Type, sc.SHA256, sc.Name
 
 	params := in.Params
 	if params == nil {

@@ -254,8 +254,8 @@ VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 
 	// 1. Valid selectable scripts in main:
 	insertScript("main", "sc-01", "check-alpha", "标准 Shell 检查", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	// Uppercase type + uppercase stored sha256 + UTF-8 CRLF raw bytes -> MUST be selectable!
-	insertScript("main", "sc-02", "check-beta", "Python3 检查 %_literal", "PYTHON3", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
+	// Uppercase stored sha256 + UTF-8 CRLF raw bytes -> MUST be selectable!
+	insertScript("main", "sc-02", "check-beta", "Python3 检查 %_literal", "python", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
 	// Registration status belongs to the ID even when two labels match.
 	insertScript("main", "sc-03-old", "check-reapproved", "已撤销旧版 OLD_REVOKED_KW", "shell", bodyA, sha256Hex(bodyA), "revoked", &t1)
 	insertScript("main", "sc-03-new", "check-reapproved", "重新登记新版", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
@@ -265,9 +265,12 @@ VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 	insertScript("main", "sc-04-new", "check-latest-revoked", "最新说明已撤销", "shell", bodyA, sha256Hex(bodyA), "revoked", &t2)
 	// 2b. Digest mismatch on approved script (tampered content vs stored sha256):
 	insertScript("main", "sc-05", "check-digest-bad", "摘要篡改脚本", "shell", bodyA+"#tampered", sha256Hex(bodyA), "approved", &t1)
-	// 2d. Unsupported script type ("ruby" and padded " shell "):
-	insertScript("main", "sc-07", "check-bad-type", "类型不支持", "ruby", bodyA, sha256Hex(bodyA), "approved", &t1)
-	insertScript("main", "sc-08", "check-padded-type", "类型带空白", " shell ", bodyA, sha256Hex(bodyA), "approved", &t1)
+	// 2d. A type no node can run is never stored.
+	for _, typ := range []string{"ruby", " shell ", "sh", "python3", ""} {
+		if _, err := db.ExecContext(ctx, `UPDATE ops_scripts SET type=$1 WHERE id='sc-01'`, typ); err == nil {
+			t.Fatalf("stored script type %q", typ)
+		}
+	}
 	// Ties on both timestamp and name are ordered by ID.
 	insertScript("main", "sc-09-a", "check-tie-time", "同时间A", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	insertScript("main", "sc-09-b", "check-tie-time", "同时间B", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
@@ -337,10 +340,8 @@ VALUES ($9,$1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		{"sc-09-b", "check-tie-time", false, "", "同时间B"},
 		{"sc-12", "  only-padded  ", true, "首尾空白", "独立首尾空白脚本"},
 		{"sc-11", " check-alpha ", true, "首尾空白", "首尾空白撞名脚本"},
-		{"sc-07", "check-bad-type", true, "类型", "类型不支持"},
 		{"sc-05", "check-digest-bad", true, "摘要不一致", "摘要篡改脚本"},
 		{"sc-04-new", "check-latest-revoked", true, "已撤销", "最新说明已撤销"},
-		{"sc-08", "check-padded-type", true, "类型", "类型带空白"},
 		{"sc-03-old", "check-reapproved", true, "已撤销", "已撤销旧版"},
 	}
 	if len(collected) != len(wantOrder) {

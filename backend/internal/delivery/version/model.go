@@ -70,7 +70,7 @@ type ScriptEntry struct {
 	Name       string `json:"name"`
 	Service    string `json:"service"`
 	Action     string `json:"action,omitempty"` // prepare 只由版本模板的准备步骤生成。
-	Type       string `json:"type"`             // "shell", "sh", "python", "sql"
+	Type       string `json:"type"`             // shell 或 python
 	Path       string `json:"path"`
 	FileID     string `json:"-"`
 	SizeBytes  int64  `json:"-"`

@@ -98,7 +98,7 @@ CREATE TABLE delivery_version_scripts (
  version_id text NOT NULL REFERENCES delivery_product_versions ON DELETE CASCADE,
  script_name text NOT NULL,
  service_name text NOT NULL DEFAULT '',
- script_type text NOT NULL DEFAULT 'shell',
+ script_type text NOT NULL CHECK (script_type IN ('shell','python')),
  script_path text NOT NULL DEFAULT '',
  file_id text NOT NULL,
  file_scope text NOT NULL DEFAULT '' CHECK (file_scope=''),

@@ -6,7 +6,7 @@ CREATE TABLE ops_scripts (
  id varchar(128),
  script_name varchar(32) NOT NULL,
  script_desc text,
- type varchar(32),
+ type text NOT NULL CHECK (type IN ('shell','python')),
  file_id text NOT NULL,
  platform_file boolean NOT NULL DEFAULT false,
  file_scope text GENERATED ALWAYS AS (CASE WHEN platform_file THEN '' ELSE environment_id END) STORED,

@@ -317,15 +317,15 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 func TestScriptForPlanOrderPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, file_id, sha256) VALUES
- ('z1','local','install-z','z','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('h1','local','install-h','主机','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('a1','local','install-a','a','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('x1','local','install-X','X','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('h2','local','remove-h','主机','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('x2','local','upgrade-X','X','upgrade',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('a2','other','remove-a','a','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
- ('g1','local','general','','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1))`, testkit.ScriptFile(t, h.DB, "", "echo ok"))
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, script_type, action, file_id, sha256) VALUES
+ ('z1','local','install-z','z','shell','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('h1','local','install-h','主机','shell','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('a1','local','install-a','a','shell','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('x1','local','install-X','X','shell','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('h2','local','remove-h','主机','shell','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('x2','local','upgrade-X','X','shell','upgrade',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('a2','other','remove-a','a','shell','uninstall',$1,(SELECT sha256 FROM artifact_files WHERE id=$1)),
+ ('g1','local','general','','shell','install',$1,(SELECT sha256 FROM artifact_files WHERE id=$1))`, testkit.ScriptFile(t, h.DB, "", "echo ok"))
 	all, err := h.Server.Versions.RequireVersions(t.Context(), "local", "other")
 	if err != nil {
 		t.Fatal(err)

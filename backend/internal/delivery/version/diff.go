@@ -28,7 +28,7 @@ func (a ArtifactEntry) detail() string {
 func scriptDefinition(sc ScriptEntry) string {
 	params := slices.Clone(sc.Params)
 	slices.Sort(params)
-	return strings.Join([]string{sc.Name, manifestScriptAction(sc.Action), scriptKind(sc.Type), strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
+	return strings.Join([]string{sc.Name, manifestScriptAction(sc.Action), sc.Type, strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
 }
 
 // 同一份双模式产品交付时只用其中一种方式。镜像、参数与实际规格由渲染后的清单核对。

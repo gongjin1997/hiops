@@ -134,9 +134,9 @@ func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptE
 	var interpreter string
 	var arguments []string
 	switch signed.ScriptType {
-	case "shell", "sh":
+	case "shell":
 		interpreter, arguments = "/bin/sh", []string{"-s"}
-	case "python", "python3":
+	case "python":
 		interpreter, arguments = "/usr/bin/python3", []string{"-I", "-"}
 	default:
 		return nil, "", basicFileError("节点未登记该脚本类型")

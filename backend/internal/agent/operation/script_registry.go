@@ -317,7 +317,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, env, execUse
 			continue
 		}
 		if row.ScriptRevision != binding.ScriptRevision || row.Digest != binding.ScriptDigest ||
-			agentproto.CanonicalScriptType(row.ScriptType) != binding.ScriptType || row.ExecuteUser != "" && row.ExecuteUser != execUser {
+			row.ScriptType != binding.ScriptType || row.ExecuteUser != "" && row.ExecuteUser != execUser {
 			break
 		}
 		return row

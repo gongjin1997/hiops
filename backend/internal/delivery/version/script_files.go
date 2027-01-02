@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/artifact"
 	"hiops/internal/httpx"
 )
@@ -90,7 +89,7 @@ func (p *scriptParams) used(kind string) []string {
 	p.scan(p.tail, true)
 	var keys []string
 	for k, shell := range p.found {
-		if shell || agentproto.CanonicalScriptType(kind) == "python" {
+		if shell || kind == "python" {
 			keys = append(keys, k)
 		}
 	}

@@ -103,8 +103,7 @@ func (in *ScriptSettings) Normalize() *httpx.FieldErrors {
 	if !dictName.MatchString(in.Name) {
 		fe.Add("scriptName", "脚本名称无效（1-32 位中文、字母、数字或 ._ -）")
 	}
-	in.Type = agentproto.CanonicalScriptType(in.Type)
-	if in.Type != "shell" && in.Type != "python" {
+	if !agentproto.ValidScriptType(in.Type) {
 		fe.Add("type", "脚本类型仅支持 shell 或 python")
 	}
 	in.ExecuteUser = strings.TrimSpace(in.ExecuteUser)
@@ -371,10 +370,6 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		if !strings.EqualFold(strings.TrimSpace(storedDigest), digest) {
 			continue
 		}
-		st := agentproto.CanonicalScriptType(kind)
-		if st != "shell" && st != "python" {
-			continue
-		}
 		paramRules := map[string]string{}
 		if len(rawRules) > 0 {
 			_ = json.Unmarshal(rawRules, &paramRules)
@@ -387,7 +382,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 			ScriptName:     name,
 			Environment:    envID,
 			ExecuteUser:    execUser,
-			ScriptType:     st,
+			ScriptType:     kind,
 			Digest:         digest,
 			SizeBytes:      size,
 			Parameters:     paramRules,

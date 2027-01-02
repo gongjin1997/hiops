@@ -879,8 +879,8 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 		if i == 2 {
 			content = "echo next"
 		}
-		execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,file_id,sha256)
-  VALUES($1,$1,'install',$2,$3)`, v, testkit.ScriptFile(t, h.DB, "", content), agentproto.ScriptContentDigest(content))
+		execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_type,file_id,sha256)
+  VALUES($1,$1,'install','shell',$2,$3)`, v, testkit.ScriptFile(t, h.DB, "", content), agentproto.ScriptContentDigest(content))
 	}
 	run := func(verify bool) error {
 		t.Helper()

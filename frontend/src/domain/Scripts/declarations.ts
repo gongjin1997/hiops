@@ -45,7 +45,7 @@ export function readRows(script: ScriptSummary, env: string): Row[] | undefined 
     !scriptName.trim() ||
     typeof scriptDesc !== 'string' ||
     (executeUser !== undefined && typeof executeUser !== 'string') ||
-    !['shell', 'python', 'sh', 'python3'].includes(script.type) ||
+    !['shell', 'python'].includes(script.type) ||
     !['ordinary', 'danger', 'update'].includes(grade) ||
     !paramRules ||
     typeof paramRules !== 'object' ||

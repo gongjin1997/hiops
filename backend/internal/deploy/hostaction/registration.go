@@ -59,7 +59,7 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, source func
  WHERE environment_id=$2 AND lower(sha256)=$1 AND script_status='approved' AND text_nonblank
  AND (SELECT count(*) FROM ops_scripts WHERE environment_id=$2 AND lower(sha256)=$1 AND script_status='approved')=1
  FOR SHARE NOWAIT`, p.Digest, p.Env).Scan(&id, &revision, &user, &kind, &digest, &rules)
-	if err != nil || user != p.User || id == "" || revision <= 0 || agentproto.CanonicalScriptType(kind) != "shell" || digest != p.Digest {
+	if err != nil || user != p.User || id == "" || revision <= 0 || kind != "shell" || digest != p.Digest {
 		return nil, errRegistry
 	}
 	risk, err := exec.ReadScriptRules(ctx, tx, p.Env)

@@ -12,7 +12,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
@@ -31,13 +30,6 @@ type registryScript struct {
 	id, name, kind, user string
 	rules                map[string]string
 	invalid              bool
-}
-
-func scriptKind(kind string) string {
-	if strings.TrimSpace(kind) == "" {
-		return "shell"
-	}
-	return agentproto.CanonicalScriptType(kind)
 }
 
 // ResolveScript 优先使用产品、服务、版本在当前环境的绑定。未声明的检查才按环境登记名引用。
@@ -79,7 +71,7 @@ func (key ServiceKey) ResolveScript(ctx context.Context, tx *sql.Tx, env, produc
 	if err != nil {
 		return scriptread.Registration{}, err
 	}
-	if declared == "" && row.Name != name || declared != "" && (row.ScriptDigest != digest || row.ScriptType != scriptKind(kind) || row.User != user) {
+	if declared == "" && row.Name != name || declared != "" && (row.ScriptDigest != digest || row.ScriptType != kind || row.User != user) {
 		return scriptread.Registration{}, missing
 	}
 	return row, nil
@@ -130,7 +122,6 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 		if err := rows.Scan(&row.id, &row.name, &digest, &row.kind, &row.user, &status, &fileDigest, &nonblank, &rules); err != nil {
 			return err
 		}
-		row.kind = agentproto.CanonicalScriptType(row.kind)
 		if status != scriptread.Approved {
 			if _, known := scripts[digest]; !known {
 				scripts[digest] = nil
@@ -158,7 +149,7 @@ func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string, 
 	}
 	var selected registryScript
 	for _, row := range rows {
-		if row.kind != scriptKind(sc.Type) || user != "" && row.user != user || link.id != "" && link.id != row.id {
+		if row.kind != sc.Type || user != "" && row.user != user || link.id != "" && link.id != row.id {
 			continue
 		}
 		if selected.id != "" && selected.user != row.user {
@@ -175,7 +166,7 @@ func (r registryByDigest) resolve(sc ScriptEntry, link scriptLink, user string, 
 }
 
 func (r registryScript) matches(sc ScriptEntry, rules map[string]string) bool {
-	return !r.invalid && r.id != "" && r.kind == scriptKind(sc.Type) &&
+	return !r.invalid && r.id != "" && r.kind == sc.Type &&
 		sc.FileID != "" && maps.Equal(r.rules, rules)
 }
 
@@ -196,7 +187,7 @@ func registryName(pv ProductVersion, sc ScriptEntry) string {
 func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, user string) ops.ScriptSettings {
 	return ops.ScriptSettings{
 		Name: registryName(pv, sc), Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
-		Type: scriptKind(sc.Type), ParamRules: rules, ExecuteUser: user,
+		Type: sc.Type, ParamRules: rules, ExecuteUser: user,
 	}
 }
 

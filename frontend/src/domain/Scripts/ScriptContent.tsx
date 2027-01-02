@@ -10,9 +10,7 @@ import L from './messages.json'
 
 /** 将后端脚本类型映射为 CodeEditor 语言标识（仅限 shell / python）。 */
 export function scriptCodeLanguage(type?: string): 'shell' | 'python' {
-  const t = (type ?? '').toLowerCase()
-  if (t.includes('py')) return 'python'
-  return 'shell'
+  return type === 'python' ? 'python' : 'shell'
 }
 
 type Props = { env: string; script: ScriptSummary; title: string }

@@ -24,7 +24,6 @@ describe('ops/util', () => {
 
   it('maps script languages and unified status dictionary', () => {
     expect(scriptCodeLanguage('python')).toBe('python')
-    expect(scriptCodeLanguage('python3')).toBe('python')
     expect(scriptCodeLanguage('shell')).toBe('shell')
     expect(scriptCodeLanguage(undefined)).toBe('shell')
 

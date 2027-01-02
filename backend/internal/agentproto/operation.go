@@ -42,12 +42,12 @@ type ScriptBinding struct {
 }
 
 func BindScript(id string, revision int64, kind, digest string) ScriptBinding {
-	return ScriptBinding{ScriptID: id, ScriptRevision: revision, ScriptType: CanonicalScriptType(kind), ScriptDigest: digest}
+	return ScriptBinding{ScriptID: id, ScriptRevision: revision, ScriptType: kind, ScriptDigest: digest}
 }
 
 func (b ScriptBinding) Valid() bool {
 	return b.ScriptID != "" && len(b.ScriptID) <= 128 && b.ScriptRevision > 0 &&
-		(b.ScriptType == "shell" || b.ScriptType == "python") && ValidSHA256(b.ScriptDigest)
+		ValidScriptType(b.ScriptType) && ValidSHA256(b.ScriptDigest)
 }
 
 type ServiceCheckWork struct {
