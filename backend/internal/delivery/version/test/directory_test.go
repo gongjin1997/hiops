@@ -88,7 +88,8 @@ func TestDirectoryVersionSourcePostgres(t *testing.T) {
 	const jar = "order-jar-content"
 	root := sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{
 		"api/order.jar": jar, "api/install.sh": directoryScript, "api/deployment.yaml": directoryYAML,
-		"api/checks.json": `[
+		// A declaration can cross the former shared 8 MiB budget. All four checks must survive.
+		"api/checks.json": strings.Repeat(" ", 8<<20) + `[
             {"name":"主机服务","kind":"process","target":"java"},
             {"name":"主机端口","kind":"http","target":"http://localhost:${HIOPS_PORT}"},
             {"name":"容器","kind":"workload"},
