@@ -472,10 +472,16 @@ function Foundations({ env }: { env: string }) {
           close={close}
           next={
             dialog?.type === 'media' && dialog.proceed && execute
-              ? (preferredMedia, preferredHost) =>
+              ? (preferredMedia, preferredHost, preferredImage) =>
                   setDialog({
                     type: 'start',
-                    target: { action: 'install', plan: mediaPlan, preferredHost, preferredMedia },
+                    target: {
+                      action: 'install',
+                      plan: mediaPlan,
+                      preferredHost,
+                      preferredMedia,
+                      preferredImage,
+                    },
                   })
               : undefined
           }

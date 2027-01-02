@@ -23,12 +23,14 @@ type FoundationFile struct {
 }
 
 type FoundationMediaInput struct {
+	ImageRef     string                  `json:"imageRef,omitempty" label:"离线镜像引用，包含标签和镜像摘要"`
 	Distribution agentproto.LinuxRelease `json:"distribution" label:"适用发行版" required:"true"`
 	Arch         string                  `json:"arch" label:"目标处理器架构" required:"true"`
 	Files        []FoundationFile        `json:"files" label:"主包与离线依赖" required:"true"`
 }
 
 type FoundationMedia struct {
+	ImageRef     string                      `json:"imageRef,omitempty" label:"离线镜像引用"`
 	ID           string                      `json:"id" label:"介质编号"`
 	Distribution agentproto.LinuxRelease     `json:"distribution" label:"适用发行版"`
 	Arch         string                      `json:"arch" label:"目标处理器架构"`
@@ -36,7 +38,7 @@ type FoundationMedia struct {
 }
 
 // Empty variant or build means all variants or builds of this exact
-// distribution release. Two selectors must never cover the same host.
+// distribution release. Within a tag, two selectors must never cover the same host.
 func compatible(a, b agentproto.LinuxRelease) bool {
 	overlap := func(x, y string) bool { return x == "" || y == "" || x == y }
 	return a.ID == b.ID && a.Version == b.Version && overlap(a.Variant, b.Variant) && overlap(a.Build, b.Build)
@@ -52,8 +54,15 @@ func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMe
 	if !p.RequiresMedia {
 		return result, ops.BasicInvalid("此安装脚本未声明 HIOPS_ARTIFACT_DIR，不需要介质")
 	}
+	if p.Preset == offlineImage {
+		if !validImageRef(in.ImageRef) || len(in.Files) != 1 {
+			return result, ops.BasicInvalid("每个离线镜像请选择一份归档并填写仓库地址、标签和 sha256 镜像摘要")
+		}
+	} else if in.ImageRef != "" {
+		return result, ops.BasicInvalid("只有离线镜像方案需要镜像引用")
+	}
 	in.Distribution.ID = strings.ToLower(in.Distribution.ID)
-	result = FoundationMedia{ID: store.UID(), Distribution: in.Distribution, Arch: software.Architecture(in.Arch)}
+	result = FoundationMedia{ID: store.UID(), ImageRef: in.ImageRef, Distribution: in.Distribution, Arch: software.Architecture(in.Arch)}
 	if result.Arch == "" || !in.Distribution.Valid() || len(in.Files) == 0 {
 		return result, ops.BasicInvalid("请填写发行版标识、版本、架构，并从软件仓库选择安装文件")
 	}
@@ -67,10 +76,14 @@ func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMe
 			return e
 		}
 		if compatible(other, result.Distribution) {
+			if result.ImageRef != "" {
+				return httpx.ReleaseConflict("同一平台已有该标签的镜像。内容不同时请使用新标签")
+			}
 			return httpx.ReleaseConflict("相同发行版、版本和架构已有适用介质，请先核对适用范围")
 		}
 		return nil
-	}, `SELECT distribution FROM deploy_foundation_media WHERE environment_id=$1 AND template_id=$2 AND arch=$3 AND archived_at IS NULL`, env, plan, result.Arch)
+	}, `SELECT distribution FROM deploy_foundation_media WHERE environment_id=$1 AND template_id=$2 AND arch=$3
+ AND split_part(image_ref,'@',1)=split_part($4,'@',1) AND archived_at IS NULL`, env, plan, result.Arch, result.ImageRef)
 	if err != nil {
 		return result, err
 	}
@@ -97,8 +110,8 @@ func AddMedia(ctx context.Context, tx *sql.Tx, env, plan string, in FoundationMe
 	}
 	slices.SortFunc(result.Files, func(a, b software.DistributionFile) int { return strings.Compare(a.Name, b.Name) })
 	raw, _ := json.Marshal(result.Distribution)
-	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO deploy_foundation_media(environment_id,template_id,id,distribution,arch)
- VALUES ($1,$2,$3,$4,$5)`, env, plan, result.ID, raw, result.Arch))
+	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO deploy_foundation_media(environment_id,template_id,id,distribution,arch,image_ref)
+ VALUES ($1,$2,$3,$4,$5,$6)`, env, plan, result.ID, raw, result.Arch, result.ImageRef))
 	if err == nil {
 		err = store.CopyRows(ctx, tx, "deploy_foundation_files", []string{"environment_id", "template_id", "media_id", "artifact_id", "filename", "sha256"}, result.Files, func(_ int, item software.DistributionFile) ([]any, error) {
 			return []any{env, plan, result.ID, item.ID, item.Name, item.SHA256}, nil

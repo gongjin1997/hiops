@@ -29,7 +29,7 @@ const servicePort = `(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5]
 var builtins = []preset{
 	redisContainerPreset(), postgresPreset(), redisBinaryPreset(), rabbitPreset(),
 	sqlPreset("MySQL", "8.4.13", "mysql84"), sqlPreset("MariaDB", "11.8.9", "maria118"),
-	clickHousePreset(), kubernetesPreset(),
+	clickHousePreset(), kubernetesPreset(), imagePreset(),
 }
 
 func redisContainerPreset() preset {

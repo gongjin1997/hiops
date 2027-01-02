@@ -723,3 +723,109 @@ it('等待同步时更换执行节点，只能使用当前主机的核对结果'
   expect(env.lastQuery(route)).toEqual({ host: 'db1', action: 'existing' })
   expect(env.writes()).toEqual([])
 })
+
+const imageA = 'hiops.local/team/register:1.0@sha256:' + 'a'.repeat(64)
+const imageB = 'hiops.local/team/other:1.0@sha256:' + 'b'.repeat(64)
+const imageArm = 'hiops.local/team/register:1.0@sha256:' + 'c'.repeat(64)
+const imageInput = [
+  { key: 'IMAGE_REF', label: T.imageRef, type: 'string' as const, required: true },
+]
+const images: FoundationPlan = {
+  ...offline,
+  preset: 'oci-image',
+  name: '离线容器镜像',
+  installInputs: imageInput,
+  checkInputs: imageInput,
+  outputs: ['IMAGE_REF'],
+  media: [
+    { ...media, id: 'register', imageRef: imageA, files: [packageFile] },
+    { ...media, id: 'other', imageRef: imageB, files: [dep] },
+    { ...media, id: 'arm', imageRef: imageArm, arch: 'arm64', files: [dep] },
+  ],
+}
+const imageEnv = () => {
+  const e = mount({ plans: [images], presets: [] })
+  e.answer('/hosts', targets)
+  return e
+}
+it('按平台和标签选择离线镜像，换架构时重新固定摘要和介质', async () => {
+  const e = imageEnv()
+  await click(T.install)
+  fill(T.instanceName, 'new')
+  await choose(T.host, 'db1')
+  const button = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.install,
+  }) as HTMLButtonElement
+  expect(button.disabled).toBe(true)
+  expect(screen.queryByText(T.mediaMissing)).toBeNull()
+  await choose(T.imageRef, 'hiops.local/team/register:1.0')
+  expect(await screen.findByText(imageA)).toBeTruthy()
+  expect(screen.getByText(packageFile.sha256)).toBeTruthy()
+  await choose(T.host, 'db2')
+  await waitFor(() => expect(button.disabled).toBe(false))
+  expect(screen.getByText(imageArm)).toBeTruthy()
+  expect(screen.getByText(dep.sha256)).toBeTruthy()
+  expect(screen.queryByText(imageA)).toBeNull()
+  fireEvent.click(button)
+  await waitFor(() => expect(e.writes()).toHaveLength(1))
+  expect(e.writes()[0]?.body).toMatchObject({
+    host: 'db2',
+    mediaId: 'arm',
+    parameters: { IMAGE_REF: imageArm },
+  })
+})
+
+it('同一平台的多个镜像分别选择，切换平台不自动更换产品', async () => {
+  imageEnv()
+  await click(T.install)
+  fill(T.instanceName, 'new')
+  await choose(T.host, 'db1')
+  await choose(T.imageRef, 'hiops.local/team/other:1.0')
+  expect(await screen.findByText(imageB)).toBeTruthy()
+  await choose(T.host, 'db2')
+  expect(screen.queryByText(imageArm)).toBeNull()
+  expect(screen.queryByText(imageB)).toBeNull()
+  expect(screen.getByText(T.imageChoose)).toBeTruthy()
+  await choose(T.imageRef, 'hiops.local/team/register:1.0')
+  expect(await screen.findByText(imageArm)).toBeTruthy()
+})
+it('镜像登记每次选择一份归档，拒绝同平台同标签及不完整的摘要', async () => {
+  const e = imageEnv()
+  e.answer('/deploy/software-files/candidates', { items: [packageFile, dep] })
+  e.answer('POST /deploy/foundations/redis/media', {
+    ...media,
+    id: 'another',
+    imageRef: imageB,
+    files: [packageFile],
+  })
+  await click(T.media)
+  await choose(T.mediaHost, 'db2 · debian 12 · arm64')
+  await choose(T.mediaFiles, packageFile.name)
+  const button = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.mediaAdd,
+  }) as HTMLButtonElement
+  fill(T.imageRef, imageA.slice(0, -2))
+  expect(screen.getByText(T.imageInvalid)).toBeTruthy()
+  expect(button.disabled).toBe(true)
+  fill(T.imageRef, imageA)
+  expect(screen.getByText(T.imageConflict)).toBeTruthy()
+  expect(button.disabled).toBe(true)
+  fill(T.imageRef, imageB)
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(button)
+  await waitFor(() =>
+    expect(e.writes()[0]?.body).toEqual({
+      arch: 'arm64',
+      distribution: debian,
+      imageRef: imageB,
+      files: [{ id: packageFile.id, sha256: packageFile.sha256 }],
+    }),
+  )
+})
+it('只有一套镜像时选择主机直接带入摘要', async () => {
+  imageEnv()
+  await click(T.install)
+  await choose(T.host, 'db2')
+  expect(await screen.findByText(imageArm)).toBeTruthy()
+  expect(screen.getByText(dep.sha256)).toBeTruthy()
+})

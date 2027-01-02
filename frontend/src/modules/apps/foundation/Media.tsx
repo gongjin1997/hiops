@@ -35,7 +35,7 @@ import { useHosts } from '@/lib/query/hosts'
 import { useIntent } from '../intent'
 import { repositoryOptions } from '../sources/RepositoryFile'
 import { addMedia, archiveMedia, problem, refresh } from './api'
-import { architectures, hostPlatform, overlaps, type Platform } from './platform'
+import { architectures, hostPlatform, isImagePlan, overlaps, type Platform } from './platform'
 import T from './messages.json'
 
 export function HostHint({ env, manual }: { env: string; manual?: boolean }) {
@@ -75,15 +75,25 @@ export function MediaFiles({ files }: { files: DistributionFile[] }) {
   )
 }
 
+function uploadDefaults(plan: FoundationPlan, ref: string) {
+  if (!isImagePlan(plan)) return { name: plan.name, version: plan.version }
+  if (!ref) return
+  const [name, version] = ref
+    .slice(ref.lastIndexOf('/') + 1)
+    .split('@', 1)[0]
+    .split(':')
+  return { name, version }
+}
+
 function Upload({
   env,
   close,
   done,
   platform,
-  plan,
+  defaults,
 }: {
   platform: Platform
-  plan: FoundationPlan
+  defaults?: { name: string; version: string }
   env: string
   close: () => void
   done: (file: DistributionFile) => void
@@ -95,7 +105,7 @@ function Upload({
       env={env}
       known={q.data}
       platform={platform}
-      defaults={{ name: plan.name, version: plan.version }}
+      defaults={defaults}
       onClose={close}
       read={async () => (await q.refetch({ throwOnError: true })).data ?? []}
       onSaved={(a) => {
@@ -139,7 +149,7 @@ export function Media({
   plan: FoundationPlan
   close: () => void
   target?: { host: string; platform: Platform }
-  next?: (mediaId: string, host?: string) => void
+  next?: (mediaId: string, host?: string, image?: string) => void
 }) {
   const hosts = useHosts(env)
   const confirm = useConfirm()
@@ -153,6 +163,9 @@ export function Media({
   const [upload, setUpload] = useState(false)
   const [platform, setPlatform] = useState(target?.platform ?? blank)
   const [source, setSource] = useState('')
+  const image = isImagePlan(plan)
+  const [ref, setRef] = useState('')
+  const imageRef = ref.trim()
   const [files, setFiles] = useState<DistributionFile[]>([])
   const intent = useIntent()
   const save = useAction(
@@ -166,7 +179,7 @@ export function Media({
         const h = hosts.data?.find(
           (item) => item.id === source && item.nodeId && !item.nodeDisabled,
         )
-        next(media.id, h?.hostName)
+        next(media.id, h?.hostName, media.imageRef)
       },
     },
   )
@@ -194,7 +207,8 @@ export function Media({
         ]
       : []
   })
-  const conflict = overlaps(plan.media, platform)
+  const conflict = overlaps(plan.media, platform, imageRef)
+  const validRef = !image || /^[^@\s]+\/[^@\s]+:[\w.-]+@sha256:[a-f0-9]{64}$/.test(imageRef)
   const invalid = d.id && d.version && !validDistribution(d)
   const hasPlatform = !!arch && validDistribution(d)
   const incompatible = (f: DistributionFile) =>
@@ -203,7 +217,14 @@ export function Media({
   const fileError =
     files.some(invalidName) || new Set(files.map((f) => f.name)).size !== files.length
   const ready =
-    hasPlatform && !wrongPlatform && !conflict && files.length > 0 && !fileError && !busy && !upload
+    hasPlatform &&
+    validRef &&
+    !wrongPlatform &&
+    !conflict &&
+    files.length > 0 &&
+    !fileError &&
+    !busy &&
+    !upload
   function setPart(key: keyof LinuxRelease, value: string) {
     setSource('')
     setPlatform({ arch, distribution: { ...d, [key]: key === 'id' ? value.toLowerCase() : value } })
@@ -214,6 +235,7 @@ export function Media({
       content: (
         <div className="flex flex-col gap-3">
           <p>{platformLabel(item)}</p>
+          {item.imageRef && <p className="break-all">{item.imageRef}</p>}
           <p>{T.mediaRemoveHint}</p>
         </div>
       ),
@@ -222,7 +244,12 @@ export function Media({
       onOk: () => remove.mutateAsync(item.id),
     })
   function submit() {
-    if (ready) save.mutate({ ...platform, files: files.map(({ id, sha256 }) => ({ id, sha256 })) })
+    if (ready)
+      save.mutate({
+        ...platform,
+        imageRef: image ? imageRef : undefined,
+        files: files.map(({ id, sha256 }) => ({ id, sha256 })),
+      })
   }
   const update = (ids: string[], found: DistributionFile[]) => {
     const all = new Map(
@@ -241,7 +268,11 @@ export function Media({
         onClose={close}
         submitDisabled={!ready}
         submitting={busy}
-        dirty={!!files.length || (!target && !!(arch || d.id || d.version || d.variant || d.build))}
+        dirty={
+          !!ref ||
+          !!files.length ||
+          (!target && !!(arch || d.id || d.version || d.variant || d.build))
+        }
         onSubmit={submit}
         submitText={target ? T.returnToInstall : next ? T.mediaNext : T.mediaAdd}
         error={problem(save.error) ?? problem(remove.error)}
@@ -329,8 +360,25 @@ export function Media({
               </div>
             </>
           )}
+          {image && (
+            <Field
+              label={T.imageRef}
+              required
+              help={T.imageHint}
+              error={ref && !validRef ? T.imageInvalid : undefined}
+            >
+              <Input
+                aria-label={T.imageRef}
+                value={ref}
+                onChange={(e) => setRef(e.target.value)}
+                placeholder={T.imageSample}
+              />
+            </Field>
+          )}
           {(invalid || conflict) && (
-            <Notice type="warning">{invalid ? T.mediaInvalid : T.mediaConflict}</Notice>
+            <Notice type="warning">
+              {invalid ? T.mediaInvalid : image ? T.imageConflict : T.mediaConflict}
+            </Notice>
           )}
           <Field
             label={T.mediaFiles}
@@ -338,7 +386,7 @@ export function Media({
             error={fileError ? T.mediaDuplicate : wrongPlatform ? T.mediaIncompatible : undefined}
             help={
               <>
-                {T.mediaFileHint}{' '}
+                {image ? T.imageFile : T.mediaFileHint}{' '}
                 {canUpload && (
                   <Button
                     variant="link"
@@ -351,21 +399,32 @@ export function Media({
               </>
             }
           >
-            <RemoteSelect<DistributionFile>
-              multiple
-              {...repositoryOptions(env)}
-              aria-label={T.mediaFiles}
-              labels={Object.fromEntries(files.map((f) => [f.id, f.name]))}
-              value={files.map((f) => f.id)}
-              onChange={update}
-              itemDisabled={(item) =>
-                incompatible(item)
-                  ? T.mediaIncompatible
-                  : files.some((f) => f.id !== item.id && f.name === item.name)
-                    ? T.mediaDuplicate
-                    : undefined
-              }
-            />
+            {image ? (
+              <RemoteSelect<DistributionFile>
+                {...repositoryOptions(env)}
+                aria-label={T.mediaFiles}
+                value={files[0]?.id}
+                labels={Object.fromEntries(files.map((f) => [f.id, f.name]))}
+                onChange={(_, file) => update(file ? [file.id] : [], file ? [file] : [])}
+                itemDisabled={(item) => (incompatible(item) ? T.mediaIncompatible : undefined)}
+              />
+            ) : (
+              <RemoteSelect<DistributionFile>
+                multiple
+                {...repositoryOptions(env)}
+                aria-label={T.mediaFiles}
+                labels={Object.fromEntries(files.map((f) => [f.id, f.name]))}
+                value={files.map((f) => f.id)}
+                onChange={update}
+                itemDisabled={(item) =>
+                  incompatible(item)
+                    ? T.mediaIncompatible
+                    : files.some((f) => f.id !== item.id && f.name === item.name)
+                      ? T.mediaDuplicate
+                      : undefined
+                }
+              />
+            )}
           </Field>
           {!!files.length && <MediaFiles files={files} />}
           {!target && !!plan.media?.length && <div className="font-medium">{T.mediaPresent}</div>}
@@ -378,6 +437,7 @@ export function Media({
                     {T.discard}
                   </Button>
                 </div>
+                {m.imageRef && <span className="break-all">{m.imageRef}</span>}
                 <MediaFiles files={m.files} />
               </div>
             ))}
@@ -387,9 +447,11 @@ export function Media({
         <Upload
           env={env}
           platform={platform}
-          plan={plan}
+          defaults={uploadDefaults(plan, validRef ? imageRef : '')}
           close={() => setUpload(false)}
-          done={(file) => update([...new Set([...files.map((f) => f.id), file.id])], [file])}
+          done={(file) =>
+            update(image ? [file.id] : [...new Set([...files.map((f) => f.id), file.id])], [file])
+          }
         />
       )}
     </>

@@ -22,11 +22,11 @@ import (
 func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[string][]FoundationMedia, error) {
 	byPlan := make(map[string][]FoundationMedia)
 	err := store.EachRow(ctx, q, func(row *sql.Rows) error {
-		var key, id, arch string
+		var key, id, arch, ref string
 		var distribution, platformData []byte
 		var file software.DistributionFile
 		var valid bool
-		if err := row.Scan(&key, &id, &arch, &distribution, &file.ID, &file.Name, &file.Software, &file.Version, &file.SHA256, &file.SizeBytes, &platformData, &valid); err != nil {
+		if err := row.Scan(&key, &id, &arch, &ref, &distribution, &file.ID, &file.Name, &file.Software, &file.Version, &file.SHA256, &file.SizeBytes, &platformData, &valid); err != nil {
 			return err
 		}
 		var err error
@@ -39,7 +39,7 @@ func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[stri
 		}
 		items := byPlan[key]
 		if len(items) == 0 || items[len(items)-1].ID != id {
-			m := FoundationMedia{ID: id, Arch: arch}
+			m := FoundationMedia{ID: id, Arch: arch, ImageRef: ref}
 			if err := json.Unmarshal(distribution, &m.Distribution); err != nil {
 				return err
 			}
@@ -49,7 +49,7 @@ func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[stri
 		last.Files = append(last.Files, file)
 		byPlan[key] = items
 		return nil
-	}, `SELECT m.template_id,m.id,m.arch,m.distribution,a.id,x.filename,a.name,a.version,x.sha256,b.size_bytes,a.platform,
+	}, `SELECT m.template_id,m.id,m.arch,m.image_ref,m.distribution,a.id,x.filename,a.name,a.version,x.sha256,b.size_bytes,a.platform,
  (a.filename=x.filename AND b.sha256=x.sha256 AND b.size_bytes>0 AND b.published_at IS NOT NULL
  AND jsonb_build_object('arch',m.arch,'distribution',m.distribution) @> a.platform)
  FROM deploy_foundation_media m
@@ -58,7 +58,7 @@ func readMedia(ctx context.Context, q store.Queryer, env, plan string) (map[stri
  JOIN software_artifacts a ON a.environment_id=x.environment_id AND a.id=x.artifact_id
  JOIN artifact_files b ON b.scope=a.file_scope AND b.id=a.file_id
  WHERE m.environment_id=$1 AND ($2='' OR m.template_id=$2) AND m.archived_at IS NULL AND f.archived_at IS NULL
- ORDER BY m.template_id,m.distribution->>'id',m.distribution->>'version',m.arch,m.id,x.filename COLLATE "C"`, env, plan)
+ ORDER BY m.template_id,m.distribution->>'id',m.distribution->>'version',m.arch,m.image_ref,m.id,x.filename COLLATE "C"`, env, plan)
 	return byPlan, err
 }
 
@@ -136,7 +136,7 @@ func (a *Launch) selectMedia(ctx context.Context, q registry, env string, lock b
 	}
 	var result *Installation
 	for _, m := range media[a.planID] {
-		if !m.matches(p) {
+		if m.ImageRef != a.image || !m.matches(p) {
 			continue
 		}
 		if result != nil {
@@ -145,6 +145,9 @@ func (a *Launch) selectMedia(ctx context.Context, q registry, env string, lock b
 		result = &Installation{FoundationMedia: m, Dir: path.Join(p.Root, "foundation", a.ID, m.digest()), platform: p}
 	}
 	if result == nil {
+		if a.image != "" {
+			return nil, ops.BasicInvalid("没有与节点平台和镜像引用同时匹配的归档，请核对标签和镜像摘要")
+		}
 		return nil, ops.BasicInvalid("没有匹配该主机系统与架构的介质，请先登记安装文件")
 	}
 	return result, nil

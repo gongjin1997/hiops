@@ -18,10 +18,10 @@ import (
 
 // Launch 只补齐普通模板启动输入和登记所需的标识。堆栈负责参数解析、权限检查、执行与重试。
 type Launch struct {
-	Installation                   *Installation
-	ID, Name, Version, Revision    string
-	Parameters                     map[string]json.RawMessage
-	source, previous, host, planID string
+	Installation                          *Installation
+	ID, Name, Version, Revision           string
+	Parameters                            map[string]json.RawMessage
+	source, previous, host, planID, image string
 }
 
 type previous struct {
@@ -113,6 +113,12 @@ func resolve(ctx context.Context, db registry, env string, p FoundationPlan, in 
 		}
 		a.set(key, value)
 	}
+	if p.Preset == offlineImage {
+		a.image = in.Parameters[imageKey]
+		if !validImageRef(a.image) {
+			return nil, ops.BasicInvalid("请填写完整镜像引用，包括仓库地址、标签和 sha256 镜像摘要")
+		}
+	}
 	if p.Preset == kubeadm {
 		values, e := canonical(fields, in.Parameters)
 		if e != nil {
@@ -140,7 +146,7 @@ func (a *Launch) set(key, value string) {
 
 // Bind 与堆栈、运行及审计在同一环境写事务内提交。节点尚未收到脚本时不会留下半个实例。
 func (a *Launch) Bind(ctx context.Context, tx *sql.Tx, env, stack, revision string, params map[string]string) error {
-	if revision != a.Revision || params[HostParam] != a.host {
+	if revision != a.Revision || params[HostParam] != a.host || (a.image != "" && params[imageKey] != a.image) {
 		return staleRecord()
 	}
 	if err := store.LockScripts(ctx, tx, env, true); err != nil {

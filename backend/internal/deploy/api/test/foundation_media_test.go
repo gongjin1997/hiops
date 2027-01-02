@@ -73,6 +73,9 @@ test "$(sha256sum offline.tar release.txt | sha256sum | cut -d ' ' -f 1)" = "${P
 	ref = tagged
 	media := foundation.FoundationMediaInput{Distribution: *release, Arch: runtime.GOARCH, Files: []foundation.FoundationFile{ref, dep}}
 	bad := media
+	bad.ImageRef = "unexpected"
+	h.API("POST", path, bad, 422, nil)
+	bad = media
 	bad.Files = []foundation.FoundationFile{ref, ref}
 	h.API("POST", path, bad, 422, nil)
 	bad.Files = []foundation.FoundationFile{{ID: ref.ID, SHA256: dep.SHA256}}
@@ -193,4 +196,78 @@ func platformPackage(t *testing.T, h *sampleproduct.ClusterHarness, local agentp
 		t.Fatal("catalog lost platform or dependency")
 	}
 	return foundation.FoundationFile{ID: item.ID, SHA256: item.SHA256}
+}
+
+func TestFoundationImagesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	if os.Getenv("HIOPS_TEST_MINIO_ENDPOINT") != "" {
+		h.UseArtifactMinIO()
+	}
+	root := configURL(h) + "/foundations"
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/accounts", stepMap{"name": "节点安装", "username": "root"}, 201, nil)
+	var p foundation.FoundationPlan
+	h.API("POST", root, foundation.FoundationSetup{Preset: "oci-image", ExecuteUser: "root"}, 201, &p)
+	if !p.Available || !p.LocalOnly || !p.RequiresMedia || len(p.InstallInputs) != 1 || len(p.CheckInputs) != 1 || p.InstallInputs[0].Key != "IMAGE_REF" || p.InstallInputs[0].Label != "镜像引用" {
+		t.Fatalf("unexpected image installer %+v", p)
+	}
+	for _, name := range []string{"hiops.oci.install", "hiops.oci.check"} {
+		var id string
+		if err := h.DB.QueryRow(`SELECT id FROM ops_scripts WHERE environment_id=$1 AND script_name=$2`, h.EnvID, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		waitForSoftware(t, h, id)
+	}
+	release := agentproto.LocalLinuxRelease(os.DirFS("/"))
+	if release == nil {
+		t.Fatal("missing host distribution")
+	}
+	first := packageFile(t, h, "one.tar.gz", []byte("one"))
+	second := packageFile(t, h, "two.tar", []byte("two"))
+	path := root + "/" + p.ID + "/media"
+	one := "registry.site:5000/products/register:1.0@sha256:" + strings.Repeat("1", 64)
+	two := "registry.site:5000/products/gateway:2.0@sha256:" + strings.Repeat("2", 64)
+	input := foundation.FoundationMediaInput{Distribution: *release, Arch: runtime.GOARCH, Files: []foundation.FoundationFile{first}}
+	for _, ref := range []string{"", "register:1", one[:len(one)-1], strings.Replace(one, "5000", "99999", 1), strings.Replace(one, "registry.site:5000/", "", 1), strings.Replace(one, "/register", "/../test", 1)} {
+		input.ImageRef = ref
+		h.API("POST", path, input, 422, nil)
+	}
+	input.ImageRef = one
+	var a, b foundation.FoundationMedia
+	h.API("POST", path, input, 201, &a)
+	input.ImageRef = one[:len(one)-1] + "2"
+	h.API("POST", path, input, 409, nil)
+	input.ImageRef = two
+	input.Files = append(input.Files, second)
+	h.API("POST", path, input, 422, nil)
+	input.Files = input.Files[1:]
+	h.API("POST", path, input, 201, &b)
+	if a.ImageRef != one || b.ImageRef != two || len(softwareCatalog(h).Plans[0].Media) != 2 {
+		t.Fatal("image variants missing")
+	}
+	in := foundation.FoundationStart{PlanID: p.ID, Action: foundation.Install, Host: h.AgentNames()[0], Name: "before", MediaID: b.ID, Parameters: map[string]string{"IMAGE_REF": one}}
+	h.API("POST", root+"/instances", in, 409, nil)
+	in.MediaID = a.ID
+	aLaunch, err := foundation.Resolve(t.Context(), h.DB, h.EnvID, in)
+	if err != nil || aLaunch.Installation.Files[0].ID != first.ID {
+		t.Fatalf("wrong image selected: %v", err)
+	}
+	in.Parameters["IMAGE_REF"] = one[:len(one)-1] + "3"
+	h.API("POST", root+"/instances", in, 422, nil)
+	in.Parameters["IMAGE_REF"] = two
+	d := foundation.FoundationDeclaration{Template: p.Name, Version: p.Version, Instance: "proof", Action: foundation.Install, Host: in.Host, Parameters: in.Parameters}
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, target, err := d.Resolve(t.Context(), tx, h.EnvID, foundation.ClaimSet{})
+	if err != nil || target.Media == nil || target.Media.ID != b.ID || target.Media.Files[0].ID != second.ID || target.Media.ImageRef != two {
+		t.Fatalf("declaration did not pin chosen image %+v: %v", target, err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if len(softwareCatalog(h).Instances) != 0 {
+		t.Fatal("validation or preview launched installer")
+	}
 }

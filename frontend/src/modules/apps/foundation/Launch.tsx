@@ -8,12 +8,15 @@ import { useIntent } from '../intent'
 import { launch, refresh, problem, useReadiness } from './api'
 import { Media, MediaFiles } from './Media'
 import { platformLabel } from '@/domain/RepositoryFiles/platform'
-import { forHost, hostPlatform, type Platform } from './platform'
+import { forHost, hostPlatform, isImagePlan, type Platform } from './platform'
 import T from './messages.json'
 
-export type Start = { plan: FoundationPlan; preferredHost?: string; preferredMedia?: string } & (
-  { action: 'install' | 'existing' } | { action: 'recheck'; instance: FoundationInstance }
-)
+export type Start = {
+  plan: FoundationPlan
+  preferredHost?: string
+  preferredMedia?: string
+  preferredImage?: string
+} & ({ action: 'install' | 'existing' } | { action: 'recheck'; instance: FoundationInstance })
 type Props = {
   env: string
   target: Start
@@ -30,21 +33,31 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
   const install = action === 'install'
   const [name, setName] = useState(previous?.name ?? '')
   const [host, setHost] = useState(previous?.host ?? target.preferredHost ?? '')
-  const [values, setValues] = useState<Record<string, string>>({})
-  const form = useInstallation(env, plan, install, host, values)
+  const [values, setValues] = useState<Record<string, string>>(
+    target.preferredImage ? { IMAGE_REF: target.preferredImage } : {},
+  )
+  const form = useInstallation(env, current ?? plan, install, host, values)
   const { params, index } = form
   const needMedia = install && plan.requiresMedia
   const platform = hostPlatform(index.get(host))
-  const media = needMedia && current ? forHost(current, platform) : undefined
+  const media = needMedia && current ? forHost(current, platform, params.IMAGE_REF) : undefined
   const [selected, setSelected] = useState(target.preferredMedia)
   const [supply, setSupply] = useState<Platform>()
   const choose = (value: string) => {
     setHost(value)
-    setValues(form.onHost(value))
+    const next = form.onHost(value)
+    setValues(next)
     setSelected(
-      needMedia && current ? forHost(current, hostPlatform(index.get(value)))?.id : undefined,
+      needMedia && current
+        ? forHost(current, hostPlatform(index.get(value)), next.IMAGE_REF)?.id
+        : undefined,
     )
   }
+  function changeValues(next: Record<string, string>) {
+    setValues(next)
+    if (form.selectImage && current) setSelected(forHost(current, platform, next.IMAGE_REF)?.id)
+  }
+  const picking = form.selectImage && !!form.images.length && !params.IMAGE_REF
   const mediaError = !platform
     ? T.mediaUnknown
     : !media
@@ -61,7 +74,13 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
     '{name}',
     previous?.name ?? plan.name + ' ' + plan.version,
   )
-  const hint = previous ? T.recheckHint : install ? T.installHint : T.existingHint
+  const hint = previous
+    ? T.recheckHint
+    : install
+      ? isImagePlan(plan)
+        ? T.imageInstallHint
+        : T.installHint
+      : T.existingHint
   const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
   const confirm = useConfirm()
   const intent = useIntent()
@@ -95,7 +114,8 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
         plan={current}
         target={{ host, platform: supply }}
         close={() => setSupply(undefined)}
-        next={(id) => {
+        next={(id, _, image) => {
+          if (image) setValues({ ...values, IMAGE_REF: image })
           setSelected(id)
           setSupply(undefined)
         }}
@@ -106,6 +126,7 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
     <Dialog
       open
       title={title}
+      width={isImagePlan(plan) ? 800 : undefined}
       onClose={close}
       onSubmit={() => void submit()}
       submitDisabled={!ready}
@@ -116,7 +137,7 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
     >
       <div className="flex flex-col gap-4">
         {install ? <Hint>{hint}</Hint> : <Notice>{hint}</Notice>}
-        {plan.description && <Hint>{plan.description}</Hint>}
+        {plan.description && !isImagePlan(plan) && <Hint>{plan.description}</Hint>}
         {previous ? (
           <DescriptionList
             columns={2}
@@ -139,7 +160,7 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
                   items={[{ label: T.mediaScope, value: platformLabel(platform) }]}
                 />
               )}
-              {mediaError ? (
+              {picking ? null : mediaError ? (
                 <Notice
                   type="warning"
                   action={
@@ -184,7 +205,7 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
               )}
             </Notice>
           ) : null)}
-        <InstallationFields form={form} locked={!!previous} setValues={setValues} />
+        <InstallationFields form={form} locked={!!previous} setValues={changeValues} />
       </div>
     </Dialog>
   )

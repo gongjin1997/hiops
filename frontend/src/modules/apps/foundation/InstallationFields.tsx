@@ -6,6 +6,7 @@ import { DescriptionList, Field, Hint, Input, Select } from '@/kit'
 import { useHosts } from '@/lib/query/hosts'
 import { problem } from './api'
 import { HostHint } from './Media'
+import { hostPlatform, imageTag, isImagePlan, variants } from './platform'
 import T from './messages.json'
 
 type Values = Record<string, string>
@@ -25,7 +26,23 @@ export function useInstallation(
     const value = index.get(name)?.address ?? ''
     return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) ? value : ''
   }
-  const onHost = (name: string) => (control ? { ...values, KUBE_HOST: address(name) } : values)
+  const selectImage = install && isImagePlan(plan)
+  const imagesFor = (name: string) =>
+    selectImage
+      ? variants(plan, hostPlatform(index.get(name))).flatMap((m) =>
+          m.imageRef ? [m.imageRef] : [],
+        )
+      : []
+  const images = imagesFor(host)
+  const onHost = (name: string) => {
+    if (control) return { ...values, KUBE_HOST: address(name) }
+    if (!selectImage) return values
+    const previous = values.IMAGE_REF
+    const matching = imagesFor(name).filter(
+      (ref) => !previous || imageTag(previous) === imageTag(ref),
+    )
+    return { ...values, IMAGE_REF: matching.length === 1 ? matching[0] : '' }
+  }
   const params = Object.fromEntries(
     fields.map((f) => [
       f.key,
@@ -53,6 +70,7 @@ export function useInstallation(
   const ready =
     hosts.isSuccess &&
     options.some((o) => o.value === host) &&
+    (!selectImage || images.includes(params.IMAGE_REF)) &&
     fields.every((f) => !invalidPort(f.key) && (!f.required || !!params[f.key]?.trim()))
   return {
     env,
@@ -61,6 +79,8 @@ export function useInstallation(
     host,
     values,
     onHost,
+    selectImage,
+    images,
     fields,
     params,
     portField,
@@ -143,7 +163,7 @@ export function InstallationFields({
       />
       {!locked && fields.length > 0 && (
         <>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className={fields.length === 1 ? 'grid gap-4' : 'grid gap-4 md:grid-cols-2'}>
             {fields.map((f) => {
               const label = f.label || f.key
               if (
@@ -157,6 +177,30 @@ export function InstallationFields({
                     <div className="py-2">{params[f.key]}</div>
                   </Field>
                 )
+              if (form.selectImage && f.key === 'IMAGE_REF') {
+                const ref = params[f.key]
+                return (
+                  <Field
+                    key={f.key}
+                    label={label}
+                    required
+                    help={ref ? <span className="break-all">{ref}</span> : T.imageChoose}
+                  >
+                    <Select
+                      aria-label={label}
+                      searchable
+                      value={ref || undefined}
+                      disabled={!host || !form.images.length}
+                      emptyText={T.mediaMissing}
+                      options={form.images.map((image) => ({
+                        label: imageTag(image),
+                        value: image,
+                      }))}
+                      onChange={(v) => setValues({ ...values, IMAGE_REF: v ?? '' })}
+                    />
+                  </Field>
+                )
+              }
               const port = portField(f.key)
               return (
                 <Field

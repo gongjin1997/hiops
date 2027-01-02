@@ -19,12 +19,22 @@ export function hostPlatform(host?: HostAssetView | null): Platform | undefined 
   if (architectures.some((a) => a.value === arch)) return { distribution: host.distribution, arch }
 }
 
-export function overlaps(items: FoundationMedia[] | undefined, draft: Platform) {
-  return !!items?.some((m) => applies(m, draft, true))
+export const isImagePlan = (plan: FoundationPlan) => plan.preset === 'oci-image'
+
+export const imageTag = (ref: string) => ref.split('@', 1)[0]
+export function overlaps(items: FoundationMedia[] | undefined, draft: Platform, ref = '') {
+  return !!items?.some(
+    (m) => imageTag(m.imageRef ?? '') === imageTag(ref) && applies(m, draft, true),
+  )
 }
 
-export function forHost(plan: FoundationPlan, platform: Platform | undefined) {
-  if (!platform) return
-  const matched = plan.media?.filter((m) => applies(m, platform, false))
-  if (matched?.length === 1) return matched[0]
+export function variants(plan: FoundationPlan, platform: Platform | undefined) {
+  return platform ? (plan.media?.filter((m) => applies(m, platform, false)) ?? []) : []
+}
+
+export function forHost(plan: FoundationPlan, platform: Platform | undefined, image?: string) {
+  const matched = variants(plan, platform).filter(
+    (m) => !isImagePlan(plan) || (image && m.imageRef === image),
+  )
+  if (matched.length === 1) return matched[0]
 }

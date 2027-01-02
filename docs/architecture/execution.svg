@@ -109,5 +109,5 @@
 <text class="s a" x="610" y="521" text-anchor="middle">逐目标回执</text>
 <path class="l" d="M314 665 L334 665" marker-end="url(#g)"/>
 <path class="l" d="M598 665 L618 665" marker-end="url(#g)"/>
-<text class="n" x="32" y="784">编排由调度器推进。基础软件步骤复用部署堆栈与执行内核，节点检查通过后放行。软件发布走发布服务。</text>
+<text class="n" x="32" y="784">编排复用部署堆栈。基础软件和离线镜像由 Agent 分发、安装并检查。产品发布沿用发布服务。</text>
 </svg>

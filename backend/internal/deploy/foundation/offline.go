@@ -11,7 +11,7 @@ import (
 	"hiops/internal/ops"
 )
 
-//go:embed binary/*.py kubernetes/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py clickhouse/*.py redis/LICENSE redis/redis.conf
+//go:embed binary/*.py image/*.py kubernetes/*.py postgresql/*.py redis/*.py rabbitmq/*.py mysql/*.py clickhouse/*.py redis/LICENSE redis/redis.conf
 var programs embed.FS
 
 func script(path string) string {
@@ -96,6 +96,9 @@ func clickHousePreset() preset {
 
 func describePreset(p *contract.TemplateParam) {
 	switch {
+	case p.Key == imageKey:
+		p.Label = "镜像引用"
+		p.Description = "完整仓库地址、标签与镜像清单摘要，例如 registry.example.com/team/app:1.0@sha256:…"
 	case p.Key == "KUBE_HOST":
 		p.Label = "控制面地址"
 		p.Description = "控制面节点的固定 IPv4 地址，集群内其他主机须能访问。"

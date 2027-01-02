@@ -1810,12 +1810,14 @@ export interface FoundationMedia {
   distribution: LinuxRelease;
   files: DistributionFile[];
   id: string;
+  imageRef?: string;
 }
 
 export interface FoundationMediaInput {
   arch: string;
   distribution: LinuxRelease;
   files: FoundationFile[];
+  imageRef?: string;
 }
 
 export interface FoundationPlan {

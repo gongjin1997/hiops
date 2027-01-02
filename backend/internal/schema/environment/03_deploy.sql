@@ -187,11 +187,12 @@ CREATE TABLE deploy_foundation_media (
  id text NOT NULL,
  distribution jsonb NOT NULL,
  arch text NOT NULL,
+ image_ref text NOT NULL DEFAULT '',
  archived_at timestamptz,
  PRIMARY KEY (environment_id,template_id,id),
  FOREIGN KEY (environment_id,template_id) REFERENCES deploy_foundations
 );
-CREATE UNIQUE INDEX ON deploy_foundation_media (environment_id,template_id,distribution,arch) WHERE archived_at IS NULL;
+CREATE UNIQUE INDEX ON deploy_foundation_media (environment_id,template_id,distribution,arch,split_part(image_ref,'@',1)) WHERE archived_at IS NULL;
 
 CREATE TABLE deploy_foundation_files (
  environment_id text NOT NULL,
