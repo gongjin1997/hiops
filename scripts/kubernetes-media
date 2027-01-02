@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""从已下载、固定摘要的发行文件组装 kubeadm 离线包。全程不联网。"""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+VERSION = "1.37.4"
+PLATFORMS = {"amd64": 62, "arm64": 183}
+SERVER = ("kube-apiserver", "kube-controller-manager", "kube-scheduler", "kube-proxy")
+CLIENTS = ("kubeadm", "kubelet", "kubectl")
+PREFIX = "hiops.local/kubernetes/"
+# Source URLs and published release checksums, indexed by architecture.
+PINS = {
+    "cni-plugins": ("https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-{arch}-v1.10.0.tgz", {
+        "amd64": "ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853",
+        "arm64": "4f25d7f136be368746185fba6557d799cf3e1890f7556d450744ea20d300d68c",
+    }),
+    "containerd-static": ("https://github.com/containerd/containerd/releases/download/v2.3.9/containerd-static-2.3.9-linux-{arch}.tar.gz", {
+        "amd64": "f4bf30757586f83e8b8e5adb2cf1a2d4b0056108b3fa88308a324a52da1469b6",
+        "arm64": "57181c08cd11a694560635e597b112fdaa655af58c1238d9f47b9487a84269fb",
+    }),
+    "coredns": ("https://github.com/coredns/coredns/releases/download/v1.14.6/coredns_1.14.6_linux_{arch}.tgz", {
+        "amd64": "4402578c8f7b95dac1d8258bfd13e7a9d30f70d7a53f396b02a6d6ca78d56152",
+        "arm64": "a99987b82977a791e232fcb828133cb645130481cc36af6e06fbf938326d2c3e",
+    }),
+    "crictl": ("https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.37.0/crictl-v1.37.0-linux-{arch}.tar.gz", {
+        "amd64": "67c983ee8a6bbce73d39a186e633c5fe4f8a70e62171ac3bd92a9c1b2c601670",
+        "arm64": "c9dfdf9ebc353a0027c88622206a5e90ee6f0e78cfabf1a9ef4dc575298fd555",
+    }),
+    "etcd": ("https://github.com/etcd-io/etcd/releases/download/v3.7.0/etcd-v3.7.0-linux-{arch}.tar.gz", {
+        "amd64": "b05cb07f5686dab8f9cdab89986b44f0dd24aaf5c627176aff325e21fa56f9f0",
+        "arm64": "e61a0954fe6a3003ee20f45e773e12e15c58323ea485deb8a55d065170cdafe8",
+    }),
+    "kubernetes-server": ("https://dl.k8s.io/release/v1.37.4/kubernetes-server-linux-{arch}.tar.gz", {
+        "amd64": "9eace9fc3ead3fe07f5aad6392548ef39a742d2b9892cadf647d4367df9d821b",
+        "arm64": "3a3b35dc6d80d493020ce8f68040317a8ea1a64353bd1e23e0d697ed1225b561",
+    }),
+    "runc": ("https://github.com/opencontainers/runc/releases/download/v1.6.1/runc.{arch}", {
+        "amd64": "6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8",
+        "arm64": "ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5",
+    }),
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sources(arch):
+    return {key: (url.format(arch=arch), sums[arch]) for key, (url, sums) in PINS.items()}
+
+
+def sha(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return sha(stream)
+
+
+def elf(path, arch, static=False):
+    with path.open("rb") as stream:
+        header = stream.read(64)
+        require(len(header) == 64 and header[:6] == b"\x7fELF\x02\x01"
+                and struct.unpack_from("<H", header, 18)[0] == PLATFORMS[arch],
+                f"{path.name} 与 Linux/{arch} 不匹配")
+        if static:
+            start, = struct.unpack_from("<Q", header, 32)
+            stride, count = struct.unpack_from("<HH", header, 54)
+            require(count > 0 and stride >= 56, f"{path.name} 的 ELF 头无效")
+            for i in range(count):
+                stream.seek(start + i * stride)
+                require(stream.read(4) != struct.pack("<I", 3), f"{path.name} 需要共享库，无法制作独立镜像")
+
+
+def extract(stream, directory, mapping):
+    # No extractall. Only copy named regular files into a private directory.
+    missing = dict(mapping)
+    with tarfile.open(fileobj=stream, mode="r:gz") as archive:
+        for member in archive:
+            name = member.name.removeprefix("./")
+            if name in mapping:
+                require(member.isreg() and name in missing, f"{name} 类型不符或重复")
+                with (directory / missing.pop(name)).open("xb") as dest:
+                    shutil.copyfileobj(archive.extractfile(member), dest, 1024 * 1024)
+    require(not missing, "缺少 " + ", ".join(sorted(missing)))
+
+
+def prepare(source, arch, compiler, work):
+    spec = sources(arch)
+    files = {key: source / url.split("/")[-1] for key, (url, _) in spec.items()}
+    bad = [file.name for key, file in files.items()
+           if not file.is_file() or file.is_symlink() or file_hash(file) != spec[key][1]]
+    require(not bad, "文件缺失或 SHA-256 不符 " + ", ".join(bad))
+    server_files = [*CLIENTS, *(n + ".tar" for n in SERVER)]
+    cni = ("bridge", "host-local", "loopback", "portmap")
+    runtime = ("containerd", "containerd-shim-runc-v2", "ctr")
+    packages = {
+        "kubernetes-server": {**{"kubernetes/server/bin/" + f: f for f in server_files},
+                              "kubernetes/kubernetes-src.tar.gz": "src.tgz"},
+        "containerd-static": {"bin/" + f: f for f in runtime},
+        "cni-plugins": {f: f for f in cni},
+        "crictl": {"crictl": "crictl"},
+        "etcd": {f"etcd-v3.7.0-linux-{arch}/{n}": n for n in ("etcd", "etcdctl", "etcdutl")},
+        "coredns": {"coredns": "coredns"},
+    }
+    for name, keep in packages.items():
+        with files[name].open("rb") as stream:
+            extract(stream, work, keep)
+    shutil.copyfile(files["runc"], work / "runc")
+    with (work / "src.tgz").open("rb") as stream:
+        extract(stream, work, {"build/pause/linux/pause.c": "pause.c"})
+    subprocess.run([compiler, "-Os", "-Wall", "-Werror", "-static", "-s", "-DVERSION=v3.10.2-hiops",
+                    "-o", str(work / "pause"), str(work / "pause.c")], check=True)
+    programs = [*CLIENTS, *runtime, *cni, "runc", "crictl", "etcdctl", "etcdutl"]
+    for name in programs:
+        elf(work / name, arch)
+    for name in ("pause", "etcd", "coredns"):
+        elf(work / name, arch, static=True)
+    return programs
+
+
+def raw(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def entry(tar, name, stream, size, mode=0o644):
+    member = tarfile.TarInfo(name)
+    member.mode, member.size = mode, size
+    tar.addfile(member, stream)
+
+
+def put_file(tar, name, file, mode):
+    with file.open("rb") as stream:
+        entry(tar, name, stream, file.stat().st_size, mode)
+
+
+class Images:
+    """One OCI layout. Preserve upstream configs and uncompressed layers, including shared layers."""
+    def __init__(self, archive, arch):
+        self.archive, self.arch = archive, arch
+        self.digests = set()
+        self.index = []
+        self.platform = {"architecture": arch, "os": "linux"}
+
+    def blob(self, kind, stream, size):
+        digest = sha(stream)
+        if digest not in self.digests:
+            stream.seek(0)
+            entry(self.archive, "blobs/sha256/" + digest, stream, size)
+            self.digests.add(digest)
+        return {"mediaType": "application/vnd.oci.image." + kind, "size": size, "digest": "sha256:" + digest}
+
+    def manifest(self, tag, config, layers):
+        data = raw({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "config": config, "layers": layers})
+        desc = self.blob("manifest.v1+json", io.BytesIO(data), len(data))
+        desc.update(platform=self.platform, annotations={"io.containerd.image.name": PREFIX + tag,
+                                                         "org.opencontainers.image.ref.name": PREFIX + tag})
+        self.index.append(desc)
+
+    def official(self, name, path):
+        with tarfile.open(path, "r:") as docker:
+            manifest, = json.load(docker.extractfile("manifest.json"))
+            ref = f"registry.k8s.io/{name}-{self.arch}:v{VERSION}"
+            require(manifest["RepoTags"] == [ref], "服务器包中的标签不符 " + name)
+            data = docker.extractfile(manifest["Config"]).read()
+            config = json.loads(data)
+            desc = self.blob("config.v1+json", io.BytesIO(data), len(data))
+            require(manifest["Config"] == desc["digest"][7:] + ".json"
+                    and all(config[k] == v for k, v in self.platform.items()), "镜像配置不符 " + name)
+            layers = []
+            for key in manifest["Layers"]:
+                node = docker.getmember(key)
+                require(node.isreg(), "镜像层不是普通文件")
+                layers.append(self.blob("layer.v1.tar", docker.extractfile(node), node.size))
+            require(layers and config["rootfs"]["diff_ids"] == [d["digest"] for d in layers], "镜像层摘要不符 " + name)
+            self.manifest(f"{name}:v{VERSION}", desc, layers)
+
+    def local(self, work, tag, start, user):
+        name = tag.split(":")[0]
+        with tempfile.TemporaryFile(dir=work) as stream:
+            with tarfile.open(fileobj=stream, mode="w") as tar:
+                put_file(tar, start.lstrip("/"), work / name, 0o755)
+            size = stream.tell()
+            stream.seek(0)
+            layer = self.blob("layer.v1.tar", stream, size)
+        attrs = {"Entrypoint": [start], "User": user, "Env": ["PATH=/usr/local/bin:/usr/bin:/bin"]}
+        config = raw({**self.platform, "config": attrs, "rootfs": {"type": "layers", "diff_ids": [layer["digest"]]}})
+        self.manifest(tag, self.blob("config.v1+json", io.BytesIO(config), len(config)), [layer])
+
+    def finish(self):
+        for name, obj in [("oci-layout", {"imageLayoutVersion": "1.0.0"}),
+                          ("index.json", {"schemaVersion": 2, "manifests": self.index})]:
+            data = raw(obj)
+            entry(self.archive, name, io.BytesIO(data), len(data))
+        return {i["annotations"]["io.containerd.image.name"]: i["digest"] for i in self.index}
+
+
+def build(source, arch, destination, compiler):
+    destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output = destination / f"kubernetes-{VERSION}-linux-{arch}.tar.gz"
+    require(not os.path.lexists(output), f"{output} 已存在，请选择新目录")
+    with tempfile.TemporaryDirectory(dir=destination) as temp:
+        work = Path(temp)
+        programs = prepare(source, arch, compiler, work)
+        with tarfile.open(work / "images.tar", "w") as archive:
+            images = Images(archive, arch)
+            for name in SERVER:
+                images.official(name, work / (name + ".tar"))
+            images.local(work, "etcd:3.7.0-0", "/usr/local/bin/etcd", "0")
+            images.local(work, "coredns:v1.14.6", "/coredns", "65532:65532")
+            images.local(work, "pause:3.10.2", "/pause", "65535:65535")
+            references = images.finish()
+        payload = sorted([*programs, "images.tar"])
+        lock = raw({"version": VERSION, "arch": arch, "images": references,
+                    "sources": {key: h for key, (_, h) in sources(arch).items()},
+                    "files": {key: {"bytes": str((work / key).stat().st_size), "sha256": file_hash(work / key)}
+                              for key in payload}})
+        with (work / "output").open("xb") as dst, gzip.GzipFile(filename="", mode="wb", fileobj=dst,
+                                                                mtime=0, compresslevel=3) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w", bufsize=1024 * 1024) as bundle:
+                entry(bundle, "manifest.json", io.BytesIO(lock), len(lock))
+                for name in payload:
+                    put_file(bundle, name, work / name, 0o644 if name == "images.tar" else 0o755)
+        os.link(work / "output", output)
+    return output
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for action in ("sources", "build"):
+        cmd = commands.add_parser(action)
+        cmd.add_argument("arch", choices=PLATFORMS)
+    cmd.add_argument("source", type=Path, help="已备齐发行原件的目录")
+    cmd.add_argument("destination", type=Path, help="离线包输出目录")
+    cmd.add_argument("--cc", default="cc", help="目标架构的 C 编译器，用于静态构建 pause")
+    args = parser.parse_args()
+    if args.command == "sources":
+        for url, checksum in sources(args.arch).values():
+            print(checksum, url)
+    else:
+        path = build(args.source, args.arch, args.destination, args.cc)
+        print(file_hash(path), path)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as err:
+        sys.exit(f"制作失败，{err}")
