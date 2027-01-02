@@ -469,6 +469,67 @@ it('主机平台变化时清除旧选择，检查主机信息缺失、架构不�
     parameters: { ...instance.values, INSTALL_DIR: '/data' },
   })
 })
+it('安装时按目标主机补登记缺少的介质，取消或登记后保留实例和参数，仍需确认执行', async () => {
+  const env = mount({ plans: [offline] })
+  const arm = { ...media, id: 'arm', arch: 'arm64', files: [packageFile] }
+  env.answer('/hosts', targets)
+  env.answer('/deploy/software-files/candidates', { items: [packageFile] })
+  env.answer('POST /deploy/foundations/redis/media', arm)
+  await click(T.install)
+  fill(T.instanceName, 'new')
+  fill('INSTALL_DIR', '/data')
+  await choose(T.host, 'db2')
+  await click(T.supply)
+  expect(await screen.findByText('debian 12 · arm64')).toBeTruthy()
+  expect(screen.queryByLabelText(T.mediaDistro)).toBeNull()
+  expect(screen.queryByText(T.discard)).toBeNull()
+  await click('取消')
+  expect(await screen.findByDisplayValue('/data')).toBeTruthy()
+  expect(env.writes()).toHaveLength(0)
+  await click(T.supply)
+  await choose(T.mediaFiles, packageFile.name)
+  fireEvent.keyDown(screen.getByRole('combobox', { name: T.mediaFiles }), { key: 'Escape' })
+  env.answer('/deploy/foundations', {
+    presets: [],
+    plans: [{ ...offline, media: [media, arm] }],
+    instances: [],
+  })
+  await click(T.returnToInstall)
+  expect(await screen.findByText(packageFile.sha256)).toBeTruthy()
+  expect(screen.getByDisplayValue('new')).toBeTruthy()
+  expect(screen.getByDisplayValue('/data')).toBeTruthy()
+  expect(env.writes()).toHaveLength(1)
+  expect(env.writes()[0]?.body).toEqual({
+    arch: 'arm64',
+    distribution: debian,
+    files: [{ id: packageFile.id, sha256: packageFile.sha256 }],
+  })
+  const run = within(screen.getByRole('dialog')).getByRole('button', { name: T.install })
+  await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(run)
+  await waitFor(() =>
+    expect(env.writes()[1]?.body).toMatchObject({
+      name: 'new',
+      host: 'db2',
+      mediaId: arm.id,
+      parameters: { INSTALL_DIR: '/data' },
+    }),
+  )
+})
+
+it('只有执行权限的成员在缺少介质时看不到登记入口', async () => {
+  const env = mount({
+    plans: [offline],
+    perms: access.filter((p) => p !== 'deploy.template:write'),
+  })
+  env.answer('/hosts', targets)
+  await click(T.install)
+  await choose(T.host, 'db2')
+  expect(await screen.findByText(T.mediaMissing)).toBeTruthy()
+  expect(screen.queryByText(T.supply)).toBeNull()
+  expect(env.writes()).toHaveLength(0)
+})
+
 it('不允许重叠登记，移出一套介质须确认，对应的仓库文件不会删除', async () => {
   const env = mount({ plans: [offline] })
   env.answer('/hosts', targets)

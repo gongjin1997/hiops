@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import type { FoundationInstance, FoundationPlan, FoundationStart } from '@/api/schema'
 import { InstanceFields, InstallationFields, useInstallation } from './InstallationFields'
-import { DescriptionList, FormModal, Hint, Notice, useConfirm } from '@/kit'
+import { Button, DescriptionList, FormDrawer, FormModal, Hint, Notice, useConfirm } from '@/kit'
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { useIntent } from '../intent'
 import { launch, refresh, problem } from './api'
-import { MediaFiles } from './Media'
+import { Media, MediaFiles } from './Media'
 import { platformLabel } from '@/domain/RepositoryFiles/platform'
-import { forHost, hostPlatform } from './platform'
+import { forHost, hostPlatform, type Platform } from './platform'
 import T from './messages.json'
 
 export type Start = { plan: FoundationPlan; preferredHost?: string; preferredMedia?: string } & (
@@ -17,13 +17,14 @@ export type Start = { plan: FoundationPlan; preferredHost?: string; preferredMed
 type Props = {
   env: string
   target: Start
+  manageMedia: boolean
   current?: FoundationPlan
   onStarted: () => void
   close: () => void
   changed: boolean
 }
 
-export function Launch({ env, target, current, onStarted, close, changed }: Props) {
+export function Launch({ env, target, current, manageMedia, onStarted, close, changed }: Props) {
   const { action, plan } = target
   const previous = target.action === 'recheck' ? target.instance : undefined
   const install = action === 'install'
@@ -36,6 +37,7 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
   const platform = hostPlatform(index.get(host))
   const media = needMedia && current ? forHost(current, platform) : undefined
   const [selected, setSelected] = useState(target.preferredMedia)
+  const [supply, setSupply] = useState<Platform>()
   const choose = (value: string) => {
     setHost(value)
     setValues(form.onHost(value))
@@ -83,10 +85,24 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
         : { name: name.trim(), host, parameters: params }),
     })
   }
+  const canSupply = manageMedia && !changed && current && needMedia
+  if (canSupply && supply)
+    return (
+      <Media
+        env={env}
+        plan={current}
+        target={{ host, platform: supply }}
+        close={() => setSupply(undefined)}
+        next={(id) => {
+          setSelected(id)
+          setSupply(undefined)
+        }}
+      />
+    )
+  const Dialog = previous || form.fields.length + 2 <= 5 ? FormModal : FormDrawer
   return (
-    <FormModal
+    <Dialog
       open
-      width={previous ? 520 : 800}
       title={title}
       onClose={close}
       onSubmit={() => void submit()}
@@ -97,7 +113,6 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
       dirty={!previous && !!(name || host || Object.keys(values).length)}
     >
       <div className="flex flex-col gap-4">
-        {/* 安装是他自己点的，只写一句说明；接入和重新检查有要先确认的事 */}
         {install ? <Hint>{hint}</Hint> : <Notice>{hint}</Notice>}
         {plan.description && <Hint>{plan.description}</Hint>}
         {previous ? (
@@ -123,7 +138,20 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
                 />
               )}
               {mediaError ? (
-                <Notice type="warning">{mediaError}</Notice>
+                <Notice
+                  type="warning"
+                  action={
+                    canSupply &&
+                    platform &&
+                    !media && (
+                      <Button variant="link" onClick={() => setSupply(platform)}>
+                        {T.supply}
+                      </Button>
+                    )
+                  }
+                >
+                  {mediaError}
+                </Notice>
               ) : (
                 media && <MediaFiles files={media.files} />
               )}
@@ -131,6 +159,6 @@ export function Launch({ env, target, current, onStarted, close, changed }: Prop
           ))}
         <InstallationFields form={form} locked={!!previous} setValues={setValues} />
       </div>
-    </FormModal>
+    </Dialog>
   )
 }

@@ -485,6 +485,7 @@ function Foundations({ env }: { env: string }) {
         <Launch
           env={env}
           target={target}
+          manageMedia={write}
           current={byId.get(target.plan.id)}
           changed={
             !byId.get(target.plan.id)?.available ||

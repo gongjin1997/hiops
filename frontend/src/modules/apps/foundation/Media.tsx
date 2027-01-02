@@ -16,6 +16,7 @@ import {
   Button,
   DescriptionList,
   Field,
+  FormDrawer,
   FormModal,
   Hint,
   Input,
@@ -132,10 +133,12 @@ export function Media({
   plan,
   close,
   next,
+  target,
 }: {
   env: string
   plan: FoundationPlan
   close: () => void
+  target?: { host: string; platform: Platform }
   next?: (mediaId: string, host?: string) => void
 }) {
   const hosts = useHosts(env)
@@ -148,7 +151,7 @@ export function Media({
     !perms.error &&
     perms.all('ops.record:read', 'ops.software:write')
   const [upload, setUpload] = useState(false)
-  const [platform, setPlatform] = useState(blank)
+  const [platform, setPlatform] = useState(target?.platform ?? blank)
   const [source, setSource] = useState('')
   const [files, setFiles] = useState<DistributionFile[]>([])
   const intent = useIntent()
@@ -176,6 +179,7 @@ export function Media({
       onSuccess: intent.reset,
     },
   )
+  const Dialog = target ? FormModal : FormDrawer
   const busy = save.isPending || remove.isPending
   const { distribution: d, arch } = platform
   const options = (hosts.data ?? []).flatMap((h) => {
@@ -231,89 +235,100 @@ export function Media({
   }
   return (
     <>
-      <FormModal
+      <Dialog
         open
         title={T.mediaTitle.replace('{name}', plan.name + ' ' + plan.version)}
-        width={800}
         onClose={close}
         submitDisabled={!ready}
         submitting={busy}
-        dirty={!!(files.length || arch || d.id || d.version || d.variant || d.build)}
+        dirty={!!files.length || (!target && !!(arch || d.id || d.version || d.variant || d.build))}
         onSubmit={submit}
-        submitText={next ? T.mediaNext : T.mediaAdd}
+        submitText={target ? T.returnToInstall : next ? T.mediaNext : T.mediaAdd}
         error={problem(save.error) ?? problem(remove.error)}
       >
         <div className="flex flex-col gap-4">
-          <Hint>{T.mediaHint}</Hint>
-          <Field
-            label={T.mediaHost}
-            help={
-              problem(hosts.error) ??
-              (hosts.isSuccess && !options.length ? <HostHint env={env} manual /> : undefined)
-            }
-          >
-            <Select
-              aria-label={T.mediaHost}
-              emptyText={T.noPlatform}
-              searchable
-              loading={hosts.isLoading}
-              options={options}
-              value={source || undefined}
-              placeholder={T.manual}
-              onChange={(value) => {
-                setSource(value)
-                setPlatform(options.find((o) => o.value === value)?.platform ?? blank)
-              }}
+          {target ? (
+            <DescriptionList
+              columns={2}
+              items={[
+                { label: T.host, value: target.host },
+                { label: T.mediaScope, value: platformLabel(platform) },
+              ]}
             />
-          </Field>
-          <div className="grid gap-4 md:grid-cols-3">
-            <Field label={T.mediaDistro} required>
-              <Input
-                aria-label={T.mediaDistro}
-                placeholder={T.mediaDistroHint}
-                value={d.id}
-                onChange={(e) => setPart('id', e.target.value)}
-              />
-            </Field>
-            <Field label={T.mediaRelease} required>
-              <Input
-                aria-label={T.mediaRelease}
-                placeholder={T.mediaReleaseHint}
-                value={d.version}
-                onChange={(e) => setPart('version', e.target.value)}
-              />
-            </Field>
-            <Field label={T.mediaArch} required>
-              <Select
-                aria-label={T.mediaArch}
-                options={architectures}
-                placeholder={T.mediaArchPrompt}
-                value={arch || undefined}
-                onChange={(value) => {
-                  setSource('')
-                  setPlatform({ distribution: d, arch: value })
-                }}
-              />
-            </Field>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <Field label={T.mediaVariant}>
-              <Input
-                aria-label={T.mediaVariant}
-                placeholder={T.variantHint}
-                value={d.variant ?? ''}
-                onChange={(e) => setPart('variant', e.target.value)}
-              />
-            </Field>
-            <Field label={T.mediaBuild}>
-              <Input
-                aria-label={T.mediaBuild}
-                placeholder={T.buildHint}
-                value={d.build ?? ''}
-                onChange={(e) => setPart('build', e.target.value)}
-              />
-            </Field>
-          </div>
+          ) : (
+            <>
+              <Hint>{T.mediaHint}</Hint>
+              <Field
+                label={T.mediaHost}
+                help={
+                  problem(hosts.error) ??
+                  (hosts.isSuccess && !options.length ? <HostHint env={env} manual /> : undefined)
+                }
+              >
+                <Select
+                  aria-label={T.mediaHost}
+                  emptyText={T.noPlatform}
+                  searchable
+                  loading={hosts.isLoading}
+                  options={options}
+                  value={source || undefined}
+                  placeholder={T.manual}
+                  onChange={(value) => {
+                    setSource(value)
+                    setPlatform(options.find((o) => o.value === value)?.platform ?? blank)
+                  }}
+                />
+              </Field>
+              <div className="grid gap-4 md:grid-cols-3">
+                <Field label={T.mediaDistro} required>
+                  <Input
+                    aria-label={T.mediaDistro}
+                    placeholder={T.mediaDistroHint}
+                    value={d.id}
+                    onChange={(e) => setPart('id', e.target.value)}
+                  />
+                </Field>
+                <Field label={T.mediaRelease} required>
+                  <Input
+                    aria-label={T.mediaRelease}
+                    placeholder={T.mediaReleaseHint}
+                    value={d.version}
+                    onChange={(e) => setPart('version', e.target.value)}
+                  />
+                </Field>
+                <Field label={T.mediaArch} required>
+                  <Select
+                    aria-label={T.mediaArch}
+                    options={architectures}
+                    placeholder={T.mediaArchPrompt}
+                    value={arch || undefined}
+                    onChange={(value) => {
+                      setSource('')
+                      setPlatform({ distribution: d, arch: value })
+                    }}
+                  />
+                </Field>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label={T.mediaVariant}>
+                  <Input
+                    aria-label={T.mediaVariant}
+                    placeholder={T.variantHint}
+                    value={d.variant ?? ''}
+                    onChange={(e) => setPart('variant', e.target.value)}
+                  />
+                </Field>
+                <Field label={T.mediaBuild}>
+                  <Input
+                    aria-label={T.mediaBuild}
+                    placeholder={T.buildHint}
+                    value={d.build ?? ''}
+                    onChange={(e) => setPart('build', e.target.value)}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
           {(invalid || conflict) && (
             <Notice type="warning">{invalid ? T.mediaInvalid : T.mediaConflict}</Notice>
           )}
@@ -353,20 +368,21 @@ export function Media({
             />
           </Field>
           {!!files.length && <MediaFiles files={files} />}
-          {!!plan.media?.length && <div className="font-medium">{T.mediaPresent}</div>}
-          {plan.media?.map((m) => (
-            <div key={m.id} className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 break-all">{platformLabel(m)}</span>
-                <Button variant="link" disabled={busy} onClick={() => discard(m)}>
-                  {T.discard}
-                </Button>
+          {!target && !!plan.media?.length && <div className="font-medium">{T.mediaPresent}</div>}
+          {!target &&
+            plan.media?.map((m) => (
+              <div key={m.id} className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-all">{platformLabel(m)}</span>
+                  <Button variant="link" disabled={busy} onClick={() => discard(m)}>
+                    {T.discard}
+                  </Button>
+                </div>
+                <MediaFiles files={m.files} />
               </div>
-              <MediaFiles files={m.files} />
-            </div>
-          ))}
+            ))}
         </div>
-      </FormModal>
+      </Dialog>
       {upload && canUpload && (
         <Upload
           env={env}

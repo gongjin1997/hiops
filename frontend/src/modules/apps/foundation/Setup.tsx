@@ -5,7 +5,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { Link } from '@/lib/router'
-import { Button, Checkbox, Field, FormModal, Hint, Input, Notice, Textarea } from '@/kit'
+import { Button, Checkbox, Field, FormDrawer, FormModal, Hint, Input, Notice, Textarea } from '@/kit'
 import { useIntent } from '../intent'
 import { useScriptPair } from '../preparation/Preparation'
 import { validVersion } from '../versions/requests'
@@ -111,14 +111,13 @@ export function NewPlan({ env, close, saved }: Props) {
     })
   }
   return (
-    <FormModal
+    <FormDrawer
       open
       title={T.custom}
       onClose={close}
       submitText={T.custom}
       submitting={act.isPending}
       error={problem(act.error)}
-      width={800}
       dirty={!!(name || pair.install || pair.check || description || ver !== '1.0.0' || !localOnly)}
       submitDisabled={!valid}
       onSubmit={save}
@@ -165,6 +164,6 @@ export function NewPlan({ env, close, saved }: Props) {
           />
         </Field>
       </div>
-    </FormModal>
+    </FormDrawer>
   )
 }
