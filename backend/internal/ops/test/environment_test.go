@@ -13,12 +13,12 @@ import (
 	"hiops/internal/testkit"
 )
 
-// The two nodes have independent identities but the same job, target, log and request IDs.
+// The nodes have independent identities but the same job, target, log and request IDs.
 func TestSharedSchemaJobLifecyclePostgres(t *testing.T) {
 	db := testkit.Platform(t)
 	mux := http.NewServeMux()
 	(&ops.Service{DB: db}).RegisterBasicAgent(mux)
-	for _, env := range []string{"east", "west"} {
+	for _, env := range []string{"east", "west", "south"} {
 		testkit.AddEnvironment(t, db, env)
 		if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
     VALUES($1,$1,'worker','192.0.2.1',$2)`, env, store.TokenDigest("fixture-"+env)); err != nil {
@@ -66,10 +66,21 @@ func TestSharedSchemaJobLifecyclePostgres(t *testing.T) {
 	}
 	check("east", "running", "running", "")
 	check("west", "running", "queued", "")
-	testkit.ExecEnv(t, db, "west", `UPDATE ops_jobs SET deadline=now()-interval '1 minute' WHERE environment_id=$1`)
-	for _, env := range []string{"east", "west"} {
-		if expired, err := ops.ExpireBasicJob(t.Context(), db, env); err != nil || expired != (env == "west") {
+	post("south", "claim", "", "")
+	check("south", "running", "running", "")
+	for _, env := range []string{"west", "south"} {
+		testkit.ExecEnv(t, db, env, `UPDATE ops_jobs SET deadline=now()-interval '1 minute' WHERE environment_id=$1`)
+	}
+	for _, env := range []string{"east", "west", "south"} {
+		if expired, err := ops.ExpireBasicJob(t.Context(), db, env); err != nil || expired != (env != "east") {
 			t.Fatalf("expiry in %s: %v %v", env, expired, err)
+		}
+	}
+	check("south", "fail", "fail", "fail")
+	for env, want := range map[string]string{"west": "等待领取超时", "south": "执行超时，节点结果未确认"} {
+		var message string
+		if err := db.QueryRow(`SELECT receipt->>'message' FROM ops_job_targets WHERE environment_id=$1 AND id='target'`, env).Scan(&message); err != nil || !strings.HasPrefix(message, want) {
+			t.Fatalf("%s timeout receipt %q: %v", env, message, err)
 		}
 	}
 	check("west", "fail", "fail", "fail")

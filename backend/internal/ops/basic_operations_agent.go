@@ -576,7 +576,11 @@ func ExpireBasicJob(ctx context.Context, db *sql.DB, env string) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running')`, env, job)
+	_, e = tx.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail',finished_at=clock_timestamp(),
+ receipt=jsonb_build_object('success',false,'message',CASE WHEN status='queued' AND lease_hash IS NULL
+  THEN '等待领取超时，节点尚未执行。请检查节点是否在线或有任务正在运行'
+  ELSE '执行超时，节点结果未确认。请先核对现场状态再决定是否重试' END)
+ WHERE environment_id=$1 AND job=$2 AND status IN ('queued','running')`, env, job)
 	if e != nil {
 		return false, e
 	}
