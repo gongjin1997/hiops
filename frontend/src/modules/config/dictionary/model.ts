@@ -5,8 +5,7 @@ import L from './messages.json'
 
 const protectedType = (type?: string) =>
   ['pwd', 'password', 'encrypted', 'secret'].includes(type?.trim().toLowerCase() ?? '')
-const opaque = (v?: string) => !!v && (v.includes('AESGCM:') || v.includes('SM4GCM:'))
-const isId = (v: string) => typeof v === 'string' && !!v.trim() && !opaque(v)
+const isId = (v: string) => typeof v === 'string' && !!v.trim()
 
 // 只缓存当前空间可显示的字段。
 export function safeItem(row: DictItem, ns: DictSpace): DictItem {
@@ -17,19 +16,13 @@ export function safeItem(row: DictItem, ns: DictSpace): DictItem {
     !isId(row.code) ||
     row.code === '0' ||
     !isId(row.parentCode) ||
-    typeof row.name !== 'string' ||
-    [row.name, row.type].some(opaque)
+    typeof row.name !== 'string'
   )
     throw new Error(L.invalid)
   const { id, namespace, parentCode, type, code, name, orderNum } = row
   const head = { id, namespace, parentCode, type, code, name, orderNum }
   const { value, description, extValue1, extValue2, extValue3, extValue4, remark } = row
-  if (
-    row.encrypted ||
-    protectedType(row.type) ||
-    [value, description, extValue1, extValue2, extValue3, extValue4, remark].some(opaque)
-  )
-    return { ...head, encrypted: true }
+  if (row.encrypted || protectedType(row.type)) return { ...head, encrypted: true }
   return { ...head, value, description, extValue1, extValue2, extValue3, extValue4, remark }
 }
 
@@ -93,7 +86,7 @@ export function rejection(err: unknown): string[] {
       match && Object.hasOwn(L.fields, match[2])
         ? L.fields[match[2] as keyof typeof L.fields]
         : undefined
-    const reason = message && !opaque(message) && message.length <= 160 ? message : L.unknown
+    const reason = message && message.length <= 160 ? message : L.unknown
     if (label && match) return [L.row, match[1], L.line, label, reason].join(' ')
     return field === 'file' ? L.file + ' ' + reason : L.unknown
   })

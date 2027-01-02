@@ -4,12 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/keyring"
-	"hiops/internal/recordformat"
 	"hiops/internal/store"
 )
 
@@ -18,10 +15,6 @@ type Parameter struct {
 	ID, Key, Service, LabelID, Value string
 	Revision                         int
 	Protected                        bool
-}
-
-func Protected(value string) bool {
-	return strings.HasPrefix(value, keyring.AESValuePrefix) || strings.HasPrefix(value, keyring.SM4ValuePrefix) || recordformat.Protected(value)
 }
 
 // ParameterKey 的空服务名表示环境级参数。
@@ -44,14 +37,7 @@ func LockParameters(ctx context.Context, tx *sql.Tx, env string) error {
 var ErrParametersBusy = errors.New("配置正在更新")
 
 func scanParameter(row *sql.Rows, v *Parameter) error {
-	if err := row.Scan(&v.ID, &v.Key, &v.Service, &v.LabelID, &v.Value, &v.Revision, &v.Protected); err != nil {
-		return err
-	}
-	if Protected(v.Value) {
-		v.Value = ""
-		v.Protected = true
-	}
-	return nil
+	return row.Scan(&v.ID, &v.Key, &v.Service, &v.LabelID, &v.Value, &v.Revision, &v.Protected)
 }
 
 // ChangeTargets 只锁定本批次涉及的配置。按编号更新时无需读取旧值，

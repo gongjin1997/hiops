@@ -1418,12 +1418,7 @@ export interface EnvQueueBreakdown {
 
 export interface EnvRegistryCredentialsInput {
   /** @writeOnly */
-  accessKey?: string;
-  /** @writeOnly */
   password?: string;
-  regionalProject?: string;
-  /** @writeOnly */
-  secretKey?: string;
   /** @writeOnly */
   token?: string;
   username?: string;

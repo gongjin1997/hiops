@@ -137,7 +137,7 @@ func TestBuildSetsExactDimensionAndRedactsProtectedRows(t *testing.T) {
 			Name:        "平台受保护项",
 			Parent:      "p610-1221-plat-root",
 			Type:        "pwd",
-			Value:       "AESGCM:opaque-cipher-payload",
+			Value:       "opaque-payload",
 			Order:       &order2,
 			Description: "protected-desc",
 			Ext1:        "ext1-secret",

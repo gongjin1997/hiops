@@ -94,7 +94,7 @@ SELECT $1,
   CASE WHEN i = 505 THEN 'pwd' ELSE 'text' END,
   'p610-1221-' || $2 || '-' || lpad(i::text, 3, '0'),
   '字典项-' || i,
-  CASE WHEN i = 505 THEN 'AESGCM:' || $3 ELSE 'val-' || i END,
+  CASE WHEN i = 505 THEN 'secret-' || $3 ELSE 'val-' || i END,
   1000 - i,
   CASE WHEN i = 505 THEN 'secret-desc-' || $3 ELSE 'desc-' || i END,
   CASE WHEN i = 505 THEN 'ext-' || $3 ELSE 'val-' || i END,
@@ -260,7 +260,7 @@ FROM generate_series(1, 505) i`, envID, ns, secretMarker); err != nil {
 				t.Fatalf("%s failed import mutated db: count=%d err=%v", ns, leaked, err)
 			}
 
-			// 4. Protected item edit: empty protected fields keep ciphertext; non-empty protected field rejected 422.
+			// 4. Protected item edit: empty protected fields keep the stored value; non-empty protected field rejected 422.
 			h.API(http.MethodPut, base+"/"+protItem.ID, map[string]any{"name": "仅改说明名称", "value": "", "extValue1": ""}, http.StatusOK, nil)
 			resReject := h.DoRaw(http.MethodPut, base+"/"+protItem.ID, map[string]any{"name": "尝试覆写", "value": "override"}, nil)
 			_ = resReject.Body.Close()
@@ -268,7 +268,7 @@ FROM generate_series(1, 505) i`, envID, ns, secretMarker); err != nil {
 				t.Fatalf("%s protected overwrite status=%d, want 422", ns, resReject.StatusCode)
 			}
 			var kept bool
-			if err := h.DB.QueryRow(`SELECT value=$3 AND ext_value1=$4 FROM config_dictionaries WHERE environment_id=$1 AND id=$2`, envID, protItem.ID, "AESGCM:"+secretMarker, "ext-"+secretMarker).Scan(&kept); err != nil || !kept {
+			if err := h.DB.QueryRow(`SELECT value=$3 AND ext_value1=$4 FROM config_dictionaries WHERE environment_id=$1 AND id=$2`, envID, protItem.ID, "secret-"+secretMarker, "ext-"+secretMarker).Scan(&kept); err != nil || !kept {
 				t.Fatalf("%s protected values were modified", ns)
 			}
 		})

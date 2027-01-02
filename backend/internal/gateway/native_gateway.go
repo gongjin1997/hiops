@@ -796,21 +796,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, item)
 }
 
-func authorizeExternalCaller(rule UnifiedRuleView, envAppID string, claims []string) error {
-	// A caller header is only a consistency check. Do not let the first of
-	// multiple claims hide a conflicting value in either dispatcher.
-	if len(claims) > 1 {
-		return &httpx.ReleaseError{Status: 403, Message: "请勿重复声明调用方应用"}
-	}
-	var claimedCallerApp string
-	if len(claims) == 1 {
-		claimedCallerApp = strings.TrimSpace(claims[0])
-	}
-	// User session caller app is ALWAYS the platform-determined environment app.
-	// If X-Caller-App is supplied for compatibility, it must match the platform-determined app.
-	if claimedCallerApp != "" && claimedCallerApp != envAppID {
-		return &httpx.ReleaseError{Status: 403, Message: "请求头声明的调用方应用与当前环境应用不符"}
-	}
+func authorizeExternalCaller(rule UnifiedRuleView, envAppID string) error {
 	if !rule.NeedAuthorize {
 		return nil
 	}
@@ -888,7 +874,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "接口规则已停用")
 		return
 	}
-	if err := authorizeExternalCaller(rule, p, r.Header.Values("X-Caller-App")); err != nil {
+	if err := authorizeExternalCaller(rule, p); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}

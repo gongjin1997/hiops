@@ -73,8 +73,8 @@ func Parse(input map[string]any, path string, fields *httpx.FieldErrors, resolve
 				bad.Add(at+".parameter", "登记行只能指定一个非敏感文本或开关参数")
 			case seen["env:"+key]:
 				bad.Add(at+".parameter", ErrDuplicate.Error())
-			case value != "" && (badValue(value) != "" || configcenter.Protected(value)):
-				bad.Add(at+".parameter", "请核对参数值，受保护的内容不能登记")
+			case value != "" && badValue(value) != "":
+				bad.Add(at+".parameter", "请核对参数值")
 			default:
 				row.Key, row.Value = key, value
 				seen["env:"+key] = true

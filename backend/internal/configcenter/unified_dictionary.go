@@ -132,7 +132,7 @@ func scanUnifiedDictionaryItem(scan func(dest ...any) error) (UnifiedDictionaryI
 		v := int(order.Int64)
 		it.OrderNum = &v
 	}
-	it.Encrypted = dictionarybook.Protected(it.ItemType, it.Value, it.ExtValue1, it.ExtValue2, it.ExtValue3, it.ExtValue4, it.Description, it.Remark)
+	it.Encrypted = dictionarybook.Protected(it.ItemType)
 	if it.Encrypted {
 		it.Value, it.ExtValue1, it.ExtValue2, it.ExtValue3, it.ExtValue4, it.Description, it.Remark = "", "", "", "", "", "", ""
 	}
@@ -174,7 +174,6 @@ func (s DictionaryAPI) List(w http.ResponseWriter, r *http.Request) {
  AND ($4='' OR code=$4)
  AND ($5='' OR strpos(lower(code),lower($5))>0 OR strpos(lower(name),lower($5))>0 OR (
   lower(trim(item_type)) NOT IN ('pwd','password','encrypted','secret')
- AND concat_ws(' ',value,description,ext_value1,ext_value2,ext_value3,ext_value4,remark) !~ '(SM4GCM:|AESGCM:)'
  AND (strpos(lower(coalesce(description,'')),lower($5))>0 OR strpos(lower(coalesce(value,'')),lower($5))>0)))`
 	args := []any{scope.Env, ns, strings.TrimSpace(q.Get("parentCode")), strings.TrimSpace(q.Get("code")), strings.TrimSpace(q.Get("q"))}
 	out := DictionaryPage{EnvironmentID: scope.Env, Namespace: ns, Page: page}

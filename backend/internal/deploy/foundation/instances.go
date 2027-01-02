@@ -12,7 +12,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/configcenter"
 	"hiops/internal/deploy/binding"
 	"hiops/internal/execution"
 	"hiops/internal/ops/scriptread"
@@ -47,7 +46,7 @@ func plain(value string) bool {
 		}
 	}
 	return len(value) <= 2000 && value == strings.TrimSpace(value) &&
-		strings.IndexFunc(value, unicode.IsControl) < 0 && !configcenter.Protected(value) && !scriptread.CredentialValue(value)
+		strings.IndexFunc(value, unicode.IsControl) < 0 && !scriptread.CredentialValue(value)
 }
 
 func outputs(keys []string, params map[string]string) map[string]string {

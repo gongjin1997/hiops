@@ -104,8 +104,8 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			credRef := props["credentials"].(map[string]any)["$ref"]
 			doc.Schema(credRef, "EnvRegistryCredentialsInput",
 				nil,
-				[]string{"username", "password", "token", "regionalProject", "accessKey", "secretKey"},
-				[]string{"password", "token", "accessKey", "secretKey"})
+				[]string{"username", "password", "token"},
+				[]string{"password", "token"})
 		case "PUT /system/integrations/{kind}", "PUT /environments/{environment}/integrations/{kind}":
 			doc.Schema(ref, wantSchema,
 				nil,

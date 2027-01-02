@@ -14,7 +14,6 @@ import (
 
 	"hiops/internal/artifact"
 	"hiops/internal/httpx"
-	"hiops/internal/keyring"
 	"hiops/internal/sheet"
 
 	"github.com/xuri/excelize/v2"
@@ -31,15 +30,11 @@ type Row struct {
 	Encrypted                                   bool
 }
 
-func Protected(kind string, values ...string) bool {
+// Protected 按类型认出不显示内容的字典项。
+func Protected(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "pwd", "password", "encrypted", "secret":
 		return true
-	}
-	for _, v := range values {
-		if strings.Contains(v, keyring.AESValuePrefix) || strings.Contains(v, keyring.SM4ValuePrefix) {
-			return true
-		}
 	}
 	return false
 }
@@ -72,14 +67,11 @@ func Build(rows []Row) ([]byte, error) {
 			order = strconv.Itoa(*x.Order)
 		}
 		cells := []string{x.Namespace, x.Code, x.Name, x.Parent, x.Type, x.Value, order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, "否"}
-		if x.Encrypted || Protected(x.Type, cells...) {
+		if x.Encrypted || Protected(x.Type) {
 			for _, j := range []int{5, 7, 8, 9, 10, 11, 12} {
 				cells[j] = ""
 			}
 			cells[13] = "是"
-			if Protected("", cells...) {
-				return nil, field(i+2, "code", "标识含受保护内容，无法导出")
-			}
 		}
 		if err := put(i+2, cells); err != nil {
 			return nil, err
@@ -180,7 +172,7 @@ func Parse(ctx context.Context, file *io.SectionReader, ns string) ([]Row, error
 		if r.Parent == r.Code {
 			return field(n, "parentCode", "不能将自身设为父项")
 		}
-		if v[13] != "" && v[13] != "否" || Protected(r.Type, v...) {
+		if v[13] != "" && v[13] != "否" || Protected(r.Type) {
 			return field(n, "encrypted", "请移除加密行，工作簿不导入受保护的值")
 		}
 		if v[6] != "" {

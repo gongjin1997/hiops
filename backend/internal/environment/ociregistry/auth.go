@@ -4,11 +4,8 @@ package ociregistry
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,11 +26,6 @@ type RegistryAuthentication struct {
 	AllowInsecureHTTP         bool   `json:"allowInsecureHttp,omitempty"`
 }
 
-type registryCredentials struct {
-	RegistryAuthentication
-	RegionalProject, AccessKey, SecretKey string
-}
-
 func RegistryLogin(host, raw string) (RegistryAuthentication, error) {
 	var a RegistryAuthentication
 	if raw == "" {
@@ -42,22 +34,11 @@ func RegistryLogin(host, raw string) (RegistryAuthentication, error) {
 	if len(raw) > 64<<10 {
 		return a, errors.New("镜像仓库认证配置超出上限")
 	}
-	var entries map[string]registryCredentials
+	var entries map[string]RegistryAuthentication
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		return a, errors.New("镜像仓库认证配置无效")
 	}
-	creds := entries[host]
-	a = creds.RegistryAuthentication
-	if creds.AccessKey != "" || creds.SecretKey != "" || creds.RegionalProject != "" {
-		if a.Token != "" || a.Username != "" || a.Password != "" || creds.AccessKey == "" || creds.SecretKey == "" || creds.RegionalProject == "" ||
-			strings.ContainsAny(creds.RegionalProject+creds.AccessKey, "@:/ \t\r\n\x00") {
-			return RegistryAuthentication{}, errors.New("镜像仓库区域项目或访问密钥配置无效")
-		}
-		key := hmac.New(sha256.New, []byte(creds.SecretKey))
-		key.Write([]byte(creds.AccessKey))
-		a.Username = creds.RegionalProject + "@" + creds.AccessKey
-		a.Password = hex.EncodeToString(key.Sum(nil))
-	}
+	a = entries[host]
 	if strings.ContainsAny(a.Username+a.Token+a.Password, "\r\n\x00") || strings.Contains(a.Username, ":") ||
 		a.Token != "" && (a.Username != "" || a.Password != "") || a.Username == "" && a.Password != "" {
 		return RegistryAuthentication{}, errors.New("仓库认证字段无效")

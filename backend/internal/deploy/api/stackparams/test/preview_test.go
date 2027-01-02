@@ -11,7 +11,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/httpx"
-	"hiops/internal/recordformat"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -200,22 +199,12 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	item(t, h, "p", "L1", "region", "private-marker")
 	exec(t, h.DB, `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='p'`)
 	expect(t, read(t, h, in), "region", "conflict", "")
-	item(t, h, "p", "L1", "region", "AESGCM:private-marker")
-	expect(t, read(t, h, in), "region", "conflict", "")
-	for _, prefix := range []string{recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
-		item(t, h, "p", "L1", "region", prefix+"private-marker")
-		expect(t, read(t, h, in), "region", "conflict", "")
-	}
 	in.ConfigLabelIDs = []string{}
 	envValue(t, h, "region", "private-marker", true)
 	envValue(t, h, "enabled", "not-bool", false)
 	p := read(t, h, in)
 	expect(t, p, "region", "conflict", "")
 	expect(t, p, "enabled", "conflict", "")
-	for _, prefix := range []string{"hiops:v1:", recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
-		envValue(t, h, "region", prefix+"private-marker", false)
-		expect(t, read(t, h, in), "region", "conflict", "")
-	}
 	if before != count(t, h) {
 		t.Fatal("protected preview wrote data")
 	}
@@ -223,7 +212,7 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	expect(t, read(t, h, protected), "hidden", "conflict", "")
 	protected.ManualKeys = []string{"hidden"}
 	expect(t, read(t, h, protected), "hidden", "conflict", "")
-	t.Log("evidence sensitive and encrypted values, malformed globals and sensitive template defaults unavailable without substitution")
+	t.Log("evidence sensitive values, malformed globals and sensitive template defaults unavailable without substitution")
 }
 
 func TestStackSourcesSnapshotPostgres(t *testing.T) {

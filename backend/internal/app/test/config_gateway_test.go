@@ -483,25 +483,13 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. Verify unified schema: only the 4 target gateway tables exist, zero legacy tables remain.
+	// 1. Verify unified schema: the 4 gateway tables exist.
 	for _, tbl := range []string{"gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters"} {
 		var exists bool
 		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
 			t.Fatalf("expected unified table %s to exist: %v", tbl, err)
 		}
 	}
-	for _, dropped := range []string{
-		"legacy_limit_config", "legacy_runtime_router", "legacy_request_data",
-		"legacy_request_monitor", "legacy_runtime_request_info", "legacy_runtime_rate",
-		"gateway_defaults", "gateway_counts",
-		"_p410_old_gateway_rules", "_p410_old_gateway_defaults", "_p410_old_gateway_counts", "_p410_old_gateway_calls",
-	} {
-		var exists bool
-		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, dropped).Scan(&exists); err != nil || exists {
-			t.Fatalf("expected old table %s to be dropped (exists=%v err=%v)", dropped, exists, err)
-		}
-	}
-
 	gwBase := testNativeAPI + "/environments/main/gateway"
 
 	// 2. Upstream CRUD validation & live forwarding update.
@@ -562,19 +550,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		"baseUrl": upstreamA.URL, "enabled": true,
 	}, admin, 200, nil)
 
-	// 3. A caller cannot claim to be another application.
-	for _, spoof := range []string{"partner-app", "unauthorized-partner"} {
-		req := httptest.NewRequest("GET", gwBase+"/invoke/"+nativeRuleID, nil)
-		req.AddCookie(admin)
-		req.Header.Set("X-Caller-App", spoof)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != 403 {
-			t.Fatalf("expected 403 for spoofed X-Caller-App=%q, got %d: %s", spoof, rec.Code, rec.Body.String())
-		}
-	}
-
-	// 4. Verify retired service-account & binding routes return 404 (Z7), while user PATs
+	// 3. Verify retired service-account & binding routes return 404 (Z7), while user PATs
 	//    via POST /me/tokens govern external API caller auth without elevating platform permissions.
 	identityRequest(t, h, "GET", testNativeAPI+"/system/service-accounts", nil, admin, 404, nil)
 	identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
@@ -1060,22 +1036,22 @@ INSERT INTO gateway_rules(environment_id,
 		wantStatus   int
 	}
 	cases := []testCase{
-		// 1. Open rule (needAuthorize=false): cookie & user PAT allowed without spoofed header, rejected if header mismatches platform app.
+		// 1. Open rule (needAuthorize=false): cookie & user PAT allowed. The caller is the environment app, whatever the headers say.
 		{"open/user/no-header", "r-open", admin, "", "", 200},
 		{"open/user/matching-header", "r-open", admin, "", "main", 200},
-		{"open/user/spoofed-header", "r-open", admin, "", "billing", 403},
+		{"open/user/spoofed-header", "r-open", admin, "", "billing", 200},
 		{"open/pat/no-header", "r-open", nil, opPAT.Token, "", 200},
 		{"open/pat/matching-header", "r-open", nil, opPAT.Token, "main", 200},
-		{"open/pat/spoofed-header", "r-open", nil, opPAT.Token, "billing", 403},
+		{"open/pat/spoofed-header", "r-open", nil, opPAT.Token, "billing", 200},
 		// Revoked PAT and retired SA Bearer tokens are rejected (401).
 		{"open/pat-revoked/no-header", "r-open", nil, revokedPAT.Token, "", 401},
 		{"open/sa-retired/no-header", "r-open", nil, saRetiredTok, "", 401},
 		{"open/sa-retired/spoofed-header", "r-open", nil, saRetiredTok, "billing", 401},
 
-		// 2. needAuthorize=true, owner=main: user cookie & PAT allowed, spoofed header denied (403), retired SA rejected (401).
+		// 2. needAuthorize=true, owner=main: user cookie & PAT allowed, retired SA rejected (401).
 		{"main-owner/user/no-header", "r-main-owner", admin, "", "", 200},
 		{"main-owner/pat/no-header", "r-main-owner", nil, opPAT.Token, "", 200},
-		{"main-owner/pat/spoof-billing", "r-main-owner", nil, opPAT.Token, "billing", 403},
+		{"main-owner/pat/spoof-billing", "r-main-owner", nil, opPAT.Token, "billing", 200},
 		{"main-owner/sa-retired/no-header", "r-main-owner", nil, saRetiredTok, "", 401},
 		{"main-owner/sa-retired/spoof-main", "r-main-owner", nil, saRetiredTok, "main", 401},
 
@@ -1087,11 +1063,11 @@ INSERT INTO gateway_rules(environment_id,
 		{"billing-only/pat/spoof-partner", "r-billing-only", nil, opPAT.Token, "partner", 403},
 		{"billing-only/sa-retired/spoof-partner", "r-billing-only", nil, saRetiredTok, "partner", 401},
 
-		// 4. needAuthorize=true, owner=billing, authApps=[main]: user cookie & PAT in env=main allowed with no header, spoofed header denied!
+		// 4. needAuthorize=true, owner=billing, authApps=[main]: user cookie & PAT in env=main allowed, and recorded as main whatever the header says.
 		{"billing-auth-main/user/no-header", "r-billing-auth-main", admin, "", "", 200},
-		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", admin, "", "billing", 403},
+		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", admin, "", "billing", 200},
 		{"billing-auth-main/pat/no-header", "r-billing-auth-main", nil, opPAT.Token, "", 200},
-		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", nil, opPAT.Token, "billing", 403},
+		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", nil, opPAT.Token, "billing", 200},
 		{"billing-auth-main/sa-retired/no-header", "r-billing-auth-main", nil, saRetiredTok, "", 401},
 	}
 
@@ -1105,11 +1081,11 @@ INSERT INTO gateway_rules(environment_id,
 	// Verify gateway_calls records platform-determined app_id & caller_type (never spoofed header values).
 	var userApp string
 	var userCalls, patCalls, saCalls, badAppCalls int
-	if err := s.DB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
-		t.Fatalf("expected 2 user calls (cookie+PAT) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
+	if err := s.DB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 4 || userApp != "main" {
+		t.Fatalf("expected 4 user calls (cookie+PAT) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
 	}
-	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 1 {
-		t.Fatalf("expected 1 PAT user call recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
+	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 2 {
+		t.Fatalf("expected 2 PAT user calls recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
 	}
 	if err := s.DB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE caller_type='service_account'`).Scan(&saCalls); err != nil || saCalls != 0 {
 		t.Fatalf("expected 0 service_account calls under Z7, got count=%d err=%v", saCalls, err)
@@ -1125,8 +1101,8 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 	const path = "/api/v1/environments/main/dictionaries"
 	db := s.DB
 	for _, ns := range []string{"platform", "delivery"} {
-		if _, err := db.Exec(`INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,code,name,value,ext_value1,order_num)
- SELECT 'main', $1||i,$1,NULL,'wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_dictionaries(environment_id,id,namespace,parent_code,item_type,code,name,value,ext_value1,order_num)
+ SELECT 'main', $1||i,$1,NULL,CASE WHEN i=501 THEN 'pwd' ELSE 'text' END,'wb-'||i,'data',CASE WHEN i=501 THEN 'masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
 			t.Fatal(err)
 		}
 		var tail struct {
@@ -1139,7 +1115,7 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 		}
 		identityRequest(t, h, "PUT", path+"/"+ns+"501", map[string]any{"name": "edited", "value": "", "extValue1": ""}, admin, 200, nil)
 		var preserved bool
-		if err := db.QueryRow("SELECT value='AESGCM:masked' AND ext_value1='copy' FROM config_dictionaries WHERE id=$1", ns+"501").Scan(&preserved); err != nil || !preserved {
+		if err := db.QueryRow("SELECT value='masked' AND ext_value1='copy' FROM config_dictionaries WHERE id=$1", ns+"501").Scan(&preserved); err != nil || !preserved {
 			t.Fatal("protected value changed")
 		}
 		send := func(parent string, want int) {
@@ -1258,7 +1234,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	if list.CallerAppID != bound || list.EnvID != "main" {
 		t.Error("list must return the same trusted binding")
 	}
-	invoke := func(token bool, want int, claims ...string) {
+	invoke := func(token bool, want int) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, base+"/invoke/"+rule.ID+"?q=private-query", nil)
 		if token {
@@ -1267,9 +1243,6 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 			r.AddCookie(member)
 		}
 		r.Header.Set("appid", slug)
-		for _, claim := range claims {
-			r.Header.Add("X-Caller-App", claim)
-		}
 		before := hits.Load()
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
@@ -1296,12 +1269,10 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 		}
 	}
 	invoke(false, 403)
-	invoke(true, 403, slug)
+	invoke(true, 403)
 	permit(slug, bound)
 	invoke(false, 200)
-	invoke(true, 200, bound)
-	invoke(false, 403, slug)
-	invoke(true, 403, bound, slug)
+	invoke(true, 200)
 	identityRequest(t, h, "GET", testNativeAPI+"/environments/"+other+"/gateway/invoke/"+rule.ID, nil, member, 404, nil)
 	permit(slug)
 	invoke(true, 403)

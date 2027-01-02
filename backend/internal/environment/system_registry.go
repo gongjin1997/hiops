@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/recordformat"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,7 +26,7 @@ type EnvRegistryConfiguration struct {
 	URL               string `json:"url" label:"镜像仓库地址" required:"true" maxLength:"1024"`
 	Namespace         string `json:"namespace" label:"镜像命名空间" required:"true" maxLength:"255"`
 	TokenRealm        string `json:"tokenRealm" label:"令牌认证地址" maxLength:"1024"`
-	Mode              string `json:"mode" label:"仓库认证方式" required:"true" desc:"支持 anonymous、basic、bearer 等认证方式"`
+	Mode              string `json:"mode" label:"仓库认证方式" required:"true" desc:"anonymous 匿名、basic 用户名和密码、bearer 令牌"`
 	CACertPEM         string `json:"caCertPem,omitempty" label:"私有 CA 根证书（PEM）"`
 	AllowInsecureHTTP bool   `json:"allowInsecureHttp,omitempty" label:"允许局域网 HTTP 访问"`
 }
@@ -40,12 +39,9 @@ type RegistrySettingsView struct {
 
 // EnvRegistryCredentialsInput carries write-only registry authentication credentials.
 type EnvRegistryCredentialsInput struct {
-	Username        string `json:"username,omitempty" label:"用户名" maxLength:"4096"`
-	Password        string `json:"password,omitempty" label:"密码" writeOnly:"true" maxLength:"4096"`
-	Token           string `json:"token,omitempty" label:"访问令牌" writeOnly:"true" maxLength:"4096"`
-	RegionalProject string `json:"regionalProject,omitempty" label:"区域项目标识" maxLength:"4096"`
-	AccessKey       string `json:"accessKey,omitempty" label:"访问密钥标识（AccessKey）" writeOnly:"true" maxLength:"4096"`
-	SecretKey       string `json:"secretKey,omitempty" label:"访问密钥（SecretKey）" writeOnly:"true" maxLength:"4096"`
+	Username string `json:"username,omitempty" label:"用户名" maxLength:"4096"`
+	Password string `json:"password,omitempty" label:"密码" writeOnly:"true" maxLength:"4096"`
+	Token    string `json:"token,omitempty" label:"访问令牌" writeOnly:"true" maxLength:"4096"`
 }
 
 // EnvRegistrySettingsRequest is the request payload for PUT /api/v1/system/environments/{environment}/registry.
@@ -149,7 +145,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	}
 	in.URL, in.Namespace, in.TokenRealm = target.URL, target.Namespace, realm
 	switch in.Mode {
-	case "anonymous", "basic", "bearer", recordformat.V1().Reference.RegistryMode:
+	case "anonymous", "basic", "bearer":
 	default:
 		httpx.FailField(w, "mode", "请选择有效的仓库认证方式")
 		return
@@ -253,9 +249,6 @@ func safeRegistryCredentialError(cfg EnvRegistryConfiguration, secret EnvRegistr
 	if rawLen > 64<<10 {
 		return "镜像仓库认证配置超出上限"
 	}
-	if cfg.Mode == recordformat.V1().Reference.RegistryMode && strings.ContainsAny(secret.RegionalProject+secret.AccessKey, "@:/ \t\r\n\x00") {
-		return "镜像仓库区域项目或访问密钥配置无效"
-	}
 	if strings.Contains(secret.Username, ":") {
 		return "仓库认证字段无效"
 	}
@@ -266,7 +259,7 @@ func safeRegistryCredentialError(cfg EnvRegistryConfiguration, secret EnvRegistr
 }
 
 func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCredentialsInput) (string, error) {
-	for _, value := range []string{secret.Username, secret.Password, secret.Token, secret.RegionalProject, secret.AccessKey, secret.SecretKey} {
+	for _, value := range []string{secret.Username, secret.Password, secret.Token} {
 		if len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
 			return "", newEnvValidationError("credentials", "镜像仓库凭据无效")
 		}
@@ -283,14 +276,11 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 	case "anonymous":
 		valid = secret == EnvRegistryCredentialsInput{}
 	case "basic":
-		valid = secret.Username != "" && secret.Password != "" && secret.Token == "" && secret.RegionalProject == "" && secret.AccessKey == "" && secret.SecretKey == ""
+		valid = secret.Username != "" && secret.Password != "" && secret.Token == ""
 		fields["username"], fields["password"] = secret.Username, secret.Password
 	case "bearer":
-		valid = secret.Token != "" && !strings.ContainsAny(secret.Token, " \t") && secret.Username == "" && secret.Password == "" && secret.RegionalProject == "" && secret.AccessKey == "" && secret.SecretKey == ""
+		valid = secret.Token != "" && !strings.ContainsAny(secret.Token, " \t") && secret.Username == "" && secret.Password == ""
 		fields["token"] = secret.Token
-	case recordformat.V1().Reference.RegistryMode:
-		valid = secret.RegionalProject != "" && secret.AccessKey != "" && secret.SecretKey != "" && secret.Username == "" && secret.Password == "" && secret.Token == ""
-		fields["regionalProject"], fields["accessKey"], fields["secretKey"] = secret.RegionalProject, secret.AccessKey, secret.SecretKey
 	}
 	if !valid {
 		return "", newEnvValidationError("credentials", "请填写所选仓库认证方式所需的凭据")

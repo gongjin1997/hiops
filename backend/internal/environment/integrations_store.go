@@ -22,7 +22,6 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
-	"hiops/internal/recordformat"
 )
 
 const (
@@ -813,7 +812,7 @@ func validateOCIRegistryIntegration(
 		}
 		cfg.URL, cfg.Namespace, cfg.TokenRealm = target.URL, target.Namespace, realm
 		switch cfg.Mode {
-		case "anonymous", "basic", "bearer", recordformat.V1().Reference.RegistryMode:
+		case "anonymous", "basic", "bearer":
 		default:
 			return nil, nil, newEnvValidationError("config.mode", "请选择有效的仓库认证方式（anonymous/basic/bearer）")
 		}

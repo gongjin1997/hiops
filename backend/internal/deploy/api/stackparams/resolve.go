@@ -91,7 +91,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 }
 
 func normalize(kind, value string) (string, bool) {
-	if value == "" || configcenter.Protected(value) {
+	if value == "" {
 		return "", false
 	}
 	switch kind {
@@ -257,11 +257,11 @@ func (p StackParameterPreview) Values(fields *httpx.FieldErrors, inputs map[stri
 				_, present, ok := contract.ParseStrictBoolValue(v)
 				valid = present && ok
 			case "host":
-				s, present, ok := contract.FormatHostParamValue(v)
-				valid = present && ok && !configcenter.Protected(s)
+				_, present, ok := contract.FormatHostParamValue(v)
+				valid = present && ok
 			case "string":
 				s, ok := v.(string)
-				valid = ok && s != "" && !configcenter.Protected(s)
+				valid = ok && s != ""
 			}
 			if !valid {
 				fields.Add("parameters."+k, "请填写有效手填值或清除覆盖")
