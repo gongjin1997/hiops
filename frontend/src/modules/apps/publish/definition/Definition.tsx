@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import example from '../../../../../../docs/examples/foundation.yaml?raw'
 import type { definitionText, parseDefinition } from './spec'
 import type { FlowTemplateSpec } from '@/api/schema'
 import { CodeEditor } from '@/domain/Code/Code'
@@ -92,6 +93,15 @@ export function Definition({ spec, fixed, apply }: Props) {
               >
                 {L.import}
               </FileButton>
+              {!fixed && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => saveFile(example, 'foundation.yaml', 'application/yaml')}
+                >
+                  {L.example}
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => accept('yaml')}>
                 {L.download}
               </Button>
