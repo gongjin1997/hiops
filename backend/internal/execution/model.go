@@ -132,7 +132,7 @@ func (p StepPolicy) exceedsFailureTolerance(failed, total int) bool {
 }
 
 // EffectiveCancelOthers reports whether sibling targets should be cancelled when
-// failure tolerance is exceeded (default true, preserving legacy fail-all semantics).
+// failure tolerance is exceeded (default true).
 func (p StepPolicy) EffectiveCancelOthers() bool {
 	if p.CancelOthersOnFailure == nil {
 		return true

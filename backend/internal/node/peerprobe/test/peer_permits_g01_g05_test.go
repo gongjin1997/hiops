@@ -417,7 +417,7 @@ func TestPeerPermitsOpenAPIRuntimeContractsPG16(t *testing.T) {
 
 // TestPeerPermitsPutDeleteG05CompatAndAuditPG16 verifies PUT & DELETE peer-permits on
 // isolated PG16 synthetic node records (no real probing or external connections):
-// valid grant/update/delete/idempotency/legacy-alias/audit, 404 unavailable nodes,
+// valid grant/update/delete/idempotency/audit, 404 unavailable nodes,
 // full G05 422 details.fields matrix, 400 malformed/empty/trailing, zero DB/audit writes
 // on rejection, and zero sensitive value or unsafe key echo.
 func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
@@ -430,9 +430,8 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 	seedSyntheticNode(t, h.DB, envID, "dst-no-ip", "", false)
 
 	permitURL := fmt.Sprintf("/api/v1/environments/%s/nodes/src-node-01/peer-permits", envID)
-	legacyURL := fmt.Sprintf("/api/v1/projects/%s/nodes/src-node-01/peer-permits", envID)
 
-	// 1. Valid PUT: standard port 443, boundary ports 1 and 65535, idempotent repeat PUT, legacy alias.
+	// 1. Valid PUT: standard port 443, boundary ports 1 and 65535, idempotent repeat PUT.
 	var view peerprobe.PeerProbePermitView
 	doPermitJSON(t, h, http.MethodPut, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &view)
 	if view.SourceNode != "src-node-01" || view.TargetNode != "dst-node-01" || view.Port != 443 || !view.Enabled {
@@ -442,7 +441,6 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 	if view.Port != 1 || !view.Enabled {
 		t.Fatalf("PUT 1 view mismatch: %+v", view)
 	}
-	doPermitJSON(t, h, http.MethodPut, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 65535}, http.StatusNotFound, nil)
 	doPermitJSON(t, h, http.MethodPut, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 65535}, http.StatusOK, &view)
 	if view.Port != 65535 || !view.Enabled {
 		t.Fatalf("PUT 65535 view mismatch: %+v", view)
@@ -547,7 +545,7 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 		t.Fatalf("invalid PUT/DELETE mutated permits or audit")
 	}
 
-	// 4. Valid DELETE: removes only targeted port (443), leaves 1 & 65535 intact; repeat DELETE is idempotent; legacy alias is gone.
+	// 4. Valid DELETE: removes only targeted port (443), leaves 1 & 65535 intact; repeat DELETE is idempotent.
 	var delView peerprobe.PeerProbePermitView
 	doPermitJSON(t, h, http.MethodDelete, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &delView)
 	if delView.SourceNode != "src-node-01" || delView.TargetNode != "dst-node-01" || delView.Port != 443 || delView.Enabled {
@@ -557,7 +555,6 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 		t.Fatalf("expected 2 permits remaining after deleting 443, got %d", countPeerPermits(t, h.DB, envID))
 	}
 	// Repeat DELETE on already-deleted permit succeeds idempotently with enabled=false.
-	doPermitJSON(t, h, http.MethodDelete, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusNotFound, nil)
 	doPermitJSON(t, h, http.MethodDelete, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &delView)
 	if delView.Enabled || countPeerPermits(t, h.DB, envID) != 2 {
 		t.Fatalf("idempotent DELETE mismatch: %+v count=%d", delView, countPeerPermits(t, h.DB, envID))

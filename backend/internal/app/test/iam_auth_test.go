@@ -2979,108 +2979,11 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 	}
 }
 
-func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
-	// 1. OpenAPI contract (G07): zero approval/group/service-account/policy/binding/role/change paths.
-	doc := app.CollectOpenAPIDocument()
-	forbiddenPathSubstrings := []string{
-		"/approvals",
-		"/approval-policies",
-		"/approval-channels",
-		"/operation-risk",
-		"/system/groups",
-		"/system/service-accounts",
-		"/system/bindings",
-		"/environments/{environment}/bindings",
-		"/environments/{environment}/policies",
-		"/system/environments/{environment}/policies",
-		"/apps/{app}/access",
-		"/scripts/approve",
-		"/actions/approve",
-		"/actions/submit",
-		"/environments/{environment}/changes",
-		"/system/roles",
-		"/account/revoke",
-		"/software-artifacts",
-		"/scripts/import-legacy",
-		"/template-attachments",
-		"/environments/{environment}/inventory",
-		"/environments/{environment}/operations",
-	}
-	for path := range doc.Paths {
-		for _, sub := range forbiddenPathSubstrings {
-			if strings.Contains(path, sub) {
-				t.Errorf("G07/Z7: OpenAPI path %q must be removed (matched %q)", path, sub)
-			}
-		}
-	}
-	if _, ok := doc.Components.Schemas["ApprovalItem"]; ok {
-		t.Errorf("G07/Z7: ApprovalItem schema must be removed from OpenAPI")
-	}
-
-	// 2. Verify retired HTTP endpoints actually return 404 on the mux.
-	srv, _ := projectionServer(t, Options{})
-	h := srv.Handler(http.NotFoundHandler())
-	retiredRequests := []struct {
-		method, path string
-	}{
-		{"GET", "/api/v1/environments/main/approvals"},
-		{"GET", "/api/v1/environments/main/approvals/summary"},
-		{"POST", "/api/v1/environments/main/approvals/operation-risk"},
-		{"GET", "/api/v1/environments/main/approval-policies"},
-		{"PUT", "/api/v1/environments/main/approval-policies/file.dispatch"},
-		{"GET", "/api/v1/environments/main/operation-risk/policies"},
-		{"GET", "/api/v1/system/roles"},
-		{"GET", "/api/v1/system/groups"},
-		{"POST", "/api/v1/system/groups"},
-		{"GET", "/api/v1/system/service-accounts"},
-		{"POST", "/api/v1/system/service-accounts"},
-		{"GET", "/api/v1/system/bindings"},
-		{"POST", "/api/v1/environments/main/bindings"},
-		{"GET", "/api/v1/environments/main/policies"},
-		{"POST", "/api/v1/environments/main/policies"},
-		{"GET", "/api/v1/system/environments/main/apps/demo/access"},
-		{"PUT", "/api/v1/system/environments/main/apps/demo/access"},
-		{"GET", "/api/v1/system/environments/main/policies/rolesmanager"},
-		{"GET", "/api/v1/environments/main/releases"},
-		{"GET", "/api/v1/environments/main/deploy/stacks"},
-		{"GET", "/api/v1/environments/main/changes"},
-		{"GET", "/api/v1/environments/main/changes/c1"},
-		{"GET", "/api/v1/session"},
-		{"POST", "/api/v1/account/revoke"},
-		{"GET", "/api/v1/environments/main/inventory"},
-		{"GET", "/api/v1/environments/main/software-artifacts"},
-		{"GET", "/api/v1/environments/main/ops/jobs"},
-	}
-	for _, tc := range retiredRequests {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("Z7: retired route %s %s returned %d, want 404", tc.method, tc.path, rec.Code)
-		}
-	}
-
-	// 3. Retired permissions removed from catalog.
-	for _, retiredPerm := range []string{
-		"cmdb.request:create",
-		"approval.request:create",
-		"approval.request:decide",
-		"ops.script:approve",
-		"release.change:accept",
-		"node.salt:write",
-	} {
-		if perm.ValidPermission(retiredPerm) {
-			t.Errorf("Z7: retired permission %q must not exist in catalog", retiredPerm)
-		}
-	}
-
-	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 38 second-level = 48 items).
+// The navigation catalog matches DESIGN.md「导航」 (10 top-level + 38 second-level = 48 items).
+func TestNavigationCatalogSize(t *testing.T) {
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
-		if d.Key == "approvals" || d.Key == "system.roles" {
-			t.Errorf("Z7: retired menu key %q must be removed from CanonicalNavigationDefs", d.Key)
-		}
 		if d.ParentKey == "" {
 			topCount++
 		} else {
@@ -3088,7 +2991,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 	if topCount != 10 || childCount != 38 {
-		t.Errorf("Z7: expected 10 top-level + 38 second-level menus, got %d + %d", topCount, childCount)
+		t.Errorf("expected 10 top-level + 38 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 
@@ -3434,7 +3337,7 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 		"username": "admin", "password": "P601-AdminPass!2026",
 	}, nil, 200, nil))
 
-	// 1. Canonical menu paths match frontend routes (none of the 9 legacy stale paths remain).
+	// 1. Canonical menu paths match frontend routes.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}

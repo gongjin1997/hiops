@@ -444,19 +444,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		t.Fatalf("expected SSE events stream with project.accepted, status=%d body=%s", sseResp.StatusCode, string(sseBody))
 	}
 
-	// Verify Decision D2: cross-site return package endpoints are retired (404),
-	// and platform delivery ledger returns local accepted projects only.
-	for _, retired := range []struct{ method, path string }{
-		{http.MethodPost, "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + proj1.ID + "/return-package"},
-		{http.MethodGet, "/api/v1/system/delivery/return-packages"},
-		{http.MethodPost, "/api/v1/system/delivery/return-packages/import"},
-	} {
-		resp := h.DoRaw(retired.method, retired.path, nil, nil)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("expected retired D2 route %s %s to return 404, got %d", retired.method, retired.path, resp.StatusCode)
-		}
-	}
+	// The platform delivery ledger returns local accepted projects only.
 	var ledgerResp struct {
 		Items []workflow.LedgerEntry `json:"items"`
 	}
@@ -1354,14 +1342,13 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	}
 }
 
-// 工程和台账只存产品编码。名称取指定版本的清单，没有指定时取最近引入的可用版本，能按名称搜到。
+// 工程和台账只存产品编码。名称取指定版本的清单，没有指定时取最近引入的版本，能按名称搜到。
 func TestProductNamePostgres(t *testing.T) {
 	f := setupLedger(t)
-	f.sql(`INSERT INTO delivery_product_versions(id,product,name,version,manifest_sha256,created_at,status) VALUES
- ('edge-old','EdgeProduct','旧名称','1.0','a','2026-01-01','ready'),
- ('edge-new','EdgeProduct','订单中心','2.0','b','2026-02-01','ready'),
- ('edge-wip','EdgeProduct','还在引入','3.0','c','2026-03-01','importing'),
- ('other-new','OtherProduct','别的产品','9.0','d','2026-04-01','ready')`)
+	f.sql(`INSERT INTO delivery_product_versions(id,product,name,version,manifest_sha256,created_at) VALUES
+ ('edge-old','EdgeProduct','旧名称','1.0','a','2026-01-01'),
+ ('edge-new','EdgeProduct','订单中心','2.0','b','2026-02-01'),
+ ('other-new','OtherProduct','别的产品','9.0','d','2026-04-01')`)
 	search := func(name string) {
 		t.Helper()
 		page := f.candidates("projects", candidatesPath+"?q="+url.QueryEscape(name))

@@ -7,16 +7,14 @@ import (
 	"sync"
 )
 
-// DefaultSensitiveLogWords preserves the 13 default sensitive log words
-// keywords loaded by legacy ops-common SensitiveLogConveterInit.init.
+// DefaultSensitiveLogWords are the field names whose values never reach a log.
 var DefaultSensitiveLogWords = []string{
 	"seckey", "authkey", "password", "passwd", "pwd", "token", "auth",
 	"authorization", "cookie", "accessKeyid", "accessKey", "secretAccessKey", "APIC_JWT",
 }
 
 // SensitiveLogRedactor masks values associated with sensitive keywords to
-// "******", matching legacy SensitiveLogDataConverter behavior across JSON,
-// escaped JSON, header, and key=value log lines.
+// "******" in JSON, escaped JSON, header, and key=value log lines.
 type SensitiveLogRedactor struct {
 	jsonPattern    *regexp.Regexp
 	escapedPattern *regexp.Regexp

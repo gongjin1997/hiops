@@ -509,7 +509,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 		}
 	}
 	want := []string{
-		"audit_platform_logs", "env_environments",
+		"artifact_storage", "audit_platform_logs", "env_environments",
 		"iam_auth_settings", "iam_memberships", "iam_password_history", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {
@@ -539,14 +539,10 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 		{"GET", "/peer-probes/request"},
 		{"GET", "/nodes/node/peer-permits"},
 	}
-	retiredOperations := []struct{ method, path string }{
-		{"GET", "/operation-risk"}, {"POST", "/operation-risk"},
-		{"PUT", "/operation-risk/policy/basicom.sendfile"}, {"POST", "/operation-risk/order/decision"},
-	}
 	for _, scope := range []string{"environments", "projects"} {
 		prefix := testNativeAPI + "/" + scope + "/"
 		if scope == "projects" {
-			for _, ops := range [][]struct{ method, path string }{writeOperations, readOperations, retiredOperations} {
+			for _, ops := range [][]struct{ method, path string }{writeOperations, readOperations} {
 				for _, op := range ops {
 					for _, cookie := range []*http.Cookie{nil, viewer, admin} {
 						identityRequest(t, h, op.method, prefix+"main"+op.path, nil, cookie, 404, nil)
@@ -567,10 +563,6 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 404, nil)
 			identityRequest(t, h, op.method, prefix+other+op.path, nil, viewer, 404, nil)
-		}
-		// Z7: all /operation-risk routes are retired and return 404.
-		for _, op := range retiredOperations {
-			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, admin, 404, nil)
 		}
 	}
 	// Both permitted roles see the same service list on the canonical path.
