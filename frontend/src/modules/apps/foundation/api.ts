@@ -7,6 +7,7 @@ import type {
   FoundationPlan,
   FoundationRemoval,
   FoundationStart,
+  FoundationReadiness,
   StackRecord,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
@@ -40,6 +41,25 @@ export const addMedia = (
 ) => api.post<FoundationMedia>(mediaPath(env, plan), body, { idempotencyKey })
 export const archiveMedia = (env: string, plan: string, id: string, idempotencyKey: string) =>
   api.delete<FoundationRemoval>(mediaPath(env, plan) + '/' + enc(id), { idempotencyKey })
+export const useReadiness = (
+  env: string,
+  plan: string,
+  host: string,
+  action: FoundationStart['action'],
+) =>
+  useQuery({
+    queryKey: [...key(env), 'readiness', plan, host, action],
+    enabled: !!host,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }) =>
+      api.get<FoundationReadiness>(path(env) + '/' + enc(plan) + '/readiness', {
+        query: { host, action },
+        signal,
+      }),
+    refetchInterval: (q) => (!q.state.error && q.state.data?.ready === false ? 3000 : false),
+  })
 export const launch = (env: string, body: FoundationStart, idempotencyKey: string) =>
   api.post<StackRecord>(path(env) + '/instances', body, { idempotencyKey })
 export const archive = (

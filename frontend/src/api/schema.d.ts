@@ -1848,6 +1848,11 @@ export interface FoundationPreset {
   version: string;
 }
 
+export interface FoundationReadiness {
+  ready: boolean;
+  reason?: string;
+}
+
 export interface FoundationRemoval {
   archived: boolean;
 }
@@ -5282,6 +5287,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/foundations/{id}/media/{mediaId}": {
     delete: { operationId: "archiveFoundationMedia"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/deploy/foundations/{id}/readiness": {
+    get: { operationId: "getFoundationReadiness"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/recent-deployments": {
     get: { operationId: "recentDeployments"; scope: "environment"; error: ErrorEnvelope };

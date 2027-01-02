@@ -101,6 +101,8 @@ const mount = (
     env: { class: options.prod ? 'production' : 'staging', name: '华东' },
     routes: {
       [path]: () => catalog,
+      [path + '/redis/readiness']: () => ({ ready: true }),
+      [path + '/pg/readiness']: () => ({ ready: true }),
       ['POST ' + path + '/instances']: () => {
         catalog.instances = [instance]
         return accepted({ id: 's1' })
@@ -204,7 +206,7 @@ it('内置数据库沿用模板说明、固定本机地址并校验自己的端�
     expect(screen.getByText(T.portError)).toBeTruthy()
   }
   fill('服务端口', '65535')
-  expect(submit.disabled).toBe(false)
+  await waitFor(() => expect(submit.disabled).toBe(false))
   fireEvent.click(submit)
   await waitFor(() =>
     expect(env.writes()[0]?.body).toEqual({
@@ -231,6 +233,7 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
   const submit = dialog.getByRole('button', { name: T.existing }) as HTMLButtonElement
   expect(submit.disabled).toBe(true)
   fill('服务端口', '6379')
+  await waitFor(() => expect(submit.disabled).toBe(false))
   fireEvent.click(submit)
   await waitFor(() => expect(env.writes()).toHaveLength(1))
   expect(env.writes()[0]?.body).toEqual({
@@ -248,7 +251,13 @@ it('已有服务只传检查参数，维护主机仍可选，端口校验后可�
   await click(T.recheck)
   const again = within(await screen.findByRole('dialog'))
   expect(again.queryByRole('textbox')).toBeNull()
-  fireEvent.click(again.getByRole('button', { name: T.recheck }))
+  const retry = again.getByRole('button', { name: T.recheck }) as HTMLButtonElement
+  await waitFor(() => expect(retry.disabled).toBe(false))
+  expect(env.lastQuery('/deploy/foundations/redis/readiness')).toEqual({
+    host: instance.host,
+    action: 'recheck',
+  })
+  fireEvent.click(retry)
   await waitFor(() =>
     expect(env.writes()[1]?.body).toEqual({
       action: 'recheck',
@@ -283,7 +292,11 @@ it('生产安装必须核对本环境名称', async () => {
   fill(T.instanceName, 'primary')
   fill('INSTALL_DIR', '/data')
   await choose(T.host, 'first · 192.0.2.8')
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: T.install }))
+  const run = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.install,
+  }) as HTMLButtonElement
+  await waitFor(() => expect(run.disabled).toBe(false))
+  fireEvent.click(run)
   const confirm = await screen.findByLabelText(/输入环境名称/)
   const submit = screen.getByRole('button', { name: T.install }) as HTMLButtonElement
   fireEvent.change(confirm, { target: { value: '另一个环境' } })
@@ -448,7 +461,7 @@ it('主机平台变化时清除旧选择，检查主机信息缺失、架构不�
     name: T.install,
   }) as HTMLButtonElement
   await choose(T.host, 'db1')
-  expect(button.disabled).toBe(false)
+  await waitFor(() => expect(button.disabled).toBe(false))
   expect(screen.getByText(dep.sha256)).toBeTruthy()
   await choose(T.host, 'db2')
   expect(button.disabled).toBe(true)
@@ -458,6 +471,7 @@ it('主机平台变化时清除旧选择，检查主机信息缺失、架构不�
   expect(button.disabled).toBe(true)
   expect(screen.getByText(T.mediaUnknown)).toBeTruthy()
   await choose(T.host, 'db1')
+  await waitFor(() => expect(button.disabled).toBe(false))
   fireEvent.click(button)
   await waitFor(() => expect(env.writes()).toHaveLength(1))
   expect(env.writes()[0]?.body).toEqual({
@@ -552,7 +566,11 @@ it('没有读取仓库权限时不能配置介质和安装，已有实例仍能�
   expect(screen.queryByText(T.media)).toBeNull()
   fill(T.instanceName, 'reuse')
   await choose(T.host, 'first · 192.0.2.8')
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: T.existing }))
+  const run = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.existing,
+  }) as HTMLButtonElement
+  await waitFor(() => expect(run.disabled).toBe(false))
+  fireEvent.click(run)
   await waitFor(() =>
     expect(env.writes()[0]?.body).toEqual({
       action: 'existing',
@@ -643,11 +661,65 @@ it('带出控制面主机的地址，允许改成实际网卡地址', async () =
   await choose(T.host, 'first · 192.0.2.8')
   expect(screen.getByLabelText<HTMLInputElement>('控制面地址').value).toBe('192.0.2.8')
   fill('控制面地址', '10.42.0.11')
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: T.existing }))
+  const run = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.existing,
+  }) as HTMLButtonElement
+  await waitFor(() => expect(run.disabled).toBe(false))
+  fireEvent.click(run)
   await waitFor(() =>
     expect(env.writes()[0]?.body).toMatchObject({
       host: 'first',
       parameters: { KUBE_HOST: '10.42.0.11', KUBE_PORT: '6443' },
     }),
   )
+})
+
+it('节点同步完成后保留输入并允许确认，等待和重新核对都不发起部署', async () => {
+  const env = mount()
+  const route = '/deploy/foundations/redis/readiness'
+  env.answer(route, { ready: false, reason: '执行节点尚未同步检查脚本' })
+  await click(T.install)
+  fill(T.instanceName, 'cache-west')
+  await choose(T.host, 'first · 192.0.2.8')
+  expect(await screen.findByText(/尚未同步检查脚本/)).toBeTruthy()
+  expect(env.lastQuery(route)).toEqual({ host: 'first', action: 'install' })
+  fill('服务端口', '6380')
+  fill('INSTALL_DIR', '/data')
+  const submit = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.install,
+  }) as HTMLButtonElement
+  expect(submit.disabled).toBe(true)
+  env.answer(route, { ready: true })
+  await click(T.checkNode)
+  await waitFor(() => expect(submit.disabled).toBe(false))
+  expect(screen.queryByText(/尚未同步检查脚本/)).toBeNull()
+  expect(screen.getByLabelText<HTMLInputElement>(T.instanceName).value).toBe('cache-west')
+  expect(screen.getByLabelText<HTMLInputElement>('服务端口').value).toBe('6380')
+  expect(env.writes()).toEqual([])
+})
+
+it('等待同步时更换执行节点，只能使用当前主机的核对结果', async () => {
+  const env = mount()
+  const route = '/deploy/foundations/redis/readiness'
+  env.answer('/hosts', targets)
+  env.answer(route, { ready: false, reason: '等待第一台主机' })
+  await click(T.existing)
+  fill(T.instanceName, 'cache-host')
+  await choose(T.host, 'db1')
+  expect(await screen.findByText(/等待第一台主机/)).toBeTruthy()
+  const run = within(screen.getByRole('dialog')).getByRole('button', {
+    name: T.existing,
+  }) as HTMLButtonElement
+  expect(run.disabled).toBe(true)
+  env.answer(route, { ready: true })
+  await choose(T.host, 'db2')
+  await waitFor(() => expect(run.disabled).toBe(false))
+  expect(env.lastQuery(route)).toEqual({ host: 'db2', action: 'existing' })
+  expect(screen.queryByText(/等待第一台主机/)).toBeNull()
+  env.answer(route, { ready: false, reason: '节点离线' })
+  await choose(T.host, 'db1')
+  expect(await screen.findByText(/节点离线/)).toBeTruthy()
+  expect(run.disabled).toBe(true)
+  expect(env.lastQuery(route)).toEqual({ host: 'db1', action: 'existing' })
+  expect(env.writes()).toEqual([])
 })

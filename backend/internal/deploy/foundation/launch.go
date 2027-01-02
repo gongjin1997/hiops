@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -137,34 +136,6 @@ func resolve(ctx context.Context, db registry, env string, p FoundationPlan, in 
 
 func (a *Launch) set(key, value string) {
 	a.Parameters[key], _ = json.Marshal(value)
-}
-
-func (a *Launch) checkedNode(ctx context.Context, tx *sql.Tx, env string, p FoundationPlan) (string, error) {
-	var node string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-`+agentproto.OnlineWindowSQL+` FOR SHARE`, env, a.host).Scan(&node)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ops.BasicInvalid("请选择已接入且在线的可用执行节点")
-	}
-	if err != nil {
-		return "", err
-	}
-	scripts := []string{p.checkID}
-	if a.source == Install {
-		scripts = append(scripts, p.installID)
-	}
-	for _, id := range scripts {
-		sync, err := ops.PrecheckScriptTargetsTx(ctx, tx, env, id, []string{a.host})
-		if err != nil {
-			return "", err
-		}
-		if !sync.Ready {
-			return "", ops.BasicInvalid(sync.Reason + "。" + sync.ActionHint)
-		}
-		if len(sync.Nodes) != 1 || sync.Nodes[0].NodeID != node {
-			return "", staleRecord()
-		}
-	}
-	return node, nil
 }
 
 // Bind 与堆栈、运行及审计在同一环境写事务内提交。节点尚未收到脚本时不会留下半个实例。

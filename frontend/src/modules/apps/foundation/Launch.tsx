@@ -5,7 +5,7 @@ import { Button, DescriptionList, FormDrawer, FormModal, Hint, Notice, useConfir
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
 import { useIntent } from '../intent'
-import { launch, refresh, problem } from './api'
+import { launch, refresh, problem, useReadiness } from './api'
 import { Media, MediaFiles } from './Media'
 import { platformLabel } from '@/domain/RepositoryFiles/platform'
 import { forHost, hostPlatform, type Platform } from './platform'
@@ -52,8 +52,10 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
       : media.id !== selected
         ? T.mediaChanged
         : undefined
+  const probe = !changed && (!needMedia || !mediaError) ? host : ''
+  const node = useReadiness(env, plan.id, probe, action)
   const ready =
-    !changed && (!needMedia || !mediaError) && !!name.trim() && !!host && (previous || form.ready)
+    !!probe && node.isSuccess && node.data.ready && !!name.trim() && (!!previous || form.ready)
   const verb = T[action]
   const title = (previous ? T.recheckTitle : install ? T.installTitle : T.existingTitle).replace(
     '{name}',
@@ -157,6 +159,31 @@ export function Launch({ env, target, current, manageMedia, onStarted, close, ch
               )}
             </>
           ))}
+        {probe &&
+          (node.isPending ? (
+            <Hint>{T.checkingNode}</Hint>
+          ) : node.isError || !node.data.ready ? (
+            <Notice
+              type="warning"
+              action={
+                <Button
+                  variant="link"
+                  disabled={node.isFetching}
+                  onClick={() => void node.refetch()}
+                >
+                  {T.checkNode}
+                </Button>
+              }
+            >
+              {node.isError ? (
+                problem(node.error)
+              ) : (
+                <>
+                  {node.data.reason} {T.waitingNode}
+                </>
+              )}
+            </Notice>
+          ) : null)}
         <InstallationFields form={form} locked={!!previous} setValues={setValues} />
       </div>
     </Dialog>

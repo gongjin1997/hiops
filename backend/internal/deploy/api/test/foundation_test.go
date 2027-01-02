@@ -118,6 +118,41 @@ exit 2`)
 	h.API("POST", path, in, 201, &plan)
 	waitForSoftware(t, h, install.ID, check.ID)
 	start := foundation.FoundationStart{PlanID: plan.ID, Action: foundation.Existing, Name: "shared", Host: h.AgentNames()[0], Parameters: map[string]string{"SERVICE_PORT_BASE": "19090"}}
+	url := path + "/" + plan.ID + "/readiness?host="
+	for _, action := range []string{foundation.Install, foundation.Existing, foundation.Recheck} {
+		var status foundation.FoundationReadiness
+		h.API("GET", url+start.Host+"&action="+action, nil, 200, &status)
+		if !status.Ready || status.Reason != "" {
+			t.Fatalf("%s: %+v", action, status)
+		}
+	}
+	var absent foundation.FoundationReadiness
+	h.API("GET", url+"missing-node&action=install", nil, 200, &absent)
+	if absent.Ready || absent.Reason == "" {
+		t.Fatal("missing node should not be ready")
+	}
+	h.API("GET", url+start.Host+"&action=invalid", nil, 422, nil)
+	h.API("GET", url+start.Host+"&action=install&action=existing", nil, 400, nil)
+	t.Run("partial synchronization", func(t *testing.T) {
+		// Keep only the check script in this transaction. No agent state is committed.
+		tx, err := h.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(t.Context(), `UPDATE ops_node_script_sync SET synced_digests=jsonb_build_array($3::text) WHERE environment_id=$1 AND node_name=$2`, h.EnvID, start.Host, check.Digest); err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range []string{foundation.Install, foundation.Existing, foundation.Recheck} {
+			view, err := foundation.Readiness(t.Context(), tx, h.EnvID, plan.ID, start.Host, action)
+			if err != nil || view.Ready != (action != foundation.Install) || view.Ready != (view.Reason == "") {
+				t.Fatalf("%s: %+v %v", action, view, err)
+			}
+		}
+	})
+	if got := softwareCatalog(h); len(got.Instances) != 0 {
+		t.Fatal("readiness must not launch a stack")
+	}
 	var stack api.StackRecord
 	h.API("POST", path+"/instances", start, 202, &stack)
 	run := h.WaitJob(stack.ExecutionRunID)

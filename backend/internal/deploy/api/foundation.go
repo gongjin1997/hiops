@@ -142,6 +142,29 @@ func (s *Service) handleSetupFoundation(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+func (s *Service) handleFoundationReadiness(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, perm.LevelOperate)
+	if !ok {
+		return
+	}
+	q, ok := httpx.ReadSingleQuery(w, r, "host", "action")
+	if !ok {
+		return
+	}
+	tx, err := scope.snapshot(r.Context())
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	result, err := foundation.Readiness(r.Context(), tx, scope.env, r.PathValue("id"), q.Get("host"), q.Get("action"))
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
+}
+
 func (s *Service) handleStartFoundation(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {

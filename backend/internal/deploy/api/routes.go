@@ -22,6 +22,10 @@ func init() {
 		Name:    "deploy_api_v1",
 		Schemas: map[string]any{"DeployStackCreateRequest": stackparams.CreateSchema()},
 		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{environment}/deploy/foundations/{id}/readiness": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "host", "执行节点名", true),
+				openapi.StringParameter("query", "action", "install、existing 或 recheck", true),
+			}},
 			"POST /environments/{environment}/deploy/foundations":             {SuccessStatus: "201", Description: "启用内置软件需要脚本登记权限。新增软件选择本环境内已登记的安装与检查脚本。"},
 			"POST /environments/{environment}/deploy/foundations/{id}/media":  {SuccessStatus: "201", Description: "需要模板维护与仓库读取权限。选择同一环境的仓库文件，固定文件编号和摘要。一套介质须唯一匹配目标平台。"},
 			"POST /environments/{environment}/deploy/foundations/instances":   {SuccessStatus: "202", Description: "安装含就绪检查。接入已有、重新检查仅执行检查脚本，复核须携带最新堆栈编号。"},
@@ -92,6 +96,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/foundations", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "setupDeployFoundation", Summary: "启用内置基础软件或新增软件方案", Request: foundation.FoundationSetup{}, Response: foundation.FoundationPlan{}}, s.handleSetupFoundation)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/foundations/{id}/media", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "addFoundationMedia", Summary: "登记本环境基础软件的平台介质", Request: foundation.FoundationMediaInput{}, Response: foundation.FoundationMedia{}}, s.handleFoundationMedia)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/foundations/{id}/media/{mediaId}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "archiveFoundationMedia", Summary: "停止使用平台介质，保留仓库文件与历史记录", Response: FoundationRemoval{}}, s.handleFoundationMedia)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/foundations/{id}/readiness", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getFoundationReadiness", Summary: "核对执行节点是否在线并已同步所需脚本", Response: foundation.FoundationReadiness{}}, s.handleFoundationReadiness)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/foundations/instances", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "startDeployFoundation", Summary: "安装、接入或重新检查基础软件", Request: foundation.FoundationStart{}, Response: StackRecord{}}, s.handleStartFoundation)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/foundations/instances/{stackId}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "archiveDeployFoundationInstance", Summary: "按最近堆栈移出实例登记，保留服务和部署记录", Response: FoundationRemoval{}}, s.handleArchiveFoundation)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/foundations/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "archiveDeployFoundation", Summary: "移出不再使用的基础软件方案", Response: FoundationRemoval{}}, s.handleArchiveFoundation)
