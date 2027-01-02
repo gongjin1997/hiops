@@ -142,6 +142,7 @@ export function VersionDetailPage() {
     { key: 'desc', title: V.paramCols.description, width: 160, dataIndex: 'description' },
   ]
 
+  const hasImages = pv.artifacts?.some((item) => item.image_digest)
   const artifactCols: Column<ArtifactEntry>[] = [
     { key: 'name', title: V.artifactCols.name, dataIndex: 'name' },
     { key: 'svc', title: V.artifactCols.service, dataIndex: 'service_name', width: 112 },
@@ -164,8 +165,21 @@ export function VersionDetailPage() {
     {
       key: 'sha',
       title: V.artifactCols.digest,
-      width: 120,
-      render: (_, r) => <CopyText value={r.checksum_sha256} head={5} tail={3} />,
+      width: hasImages ? 182 : 120,
+      render: (_, r) => (
+        <div className="flex flex-col gap-1">
+          <span className="flex items-center gap-1">
+            {hasImages && V.artifactCols.file}
+            <CopyText value={r.checksum_sha256} head={5} tail={3} />
+          </span>
+          {r.image_digest && (
+            <span className="flex items-center gap-1">
+              {V.artifactCols.image}
+              <CopyText value={r.image_digest} head={10} tail={3} />
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'sz',

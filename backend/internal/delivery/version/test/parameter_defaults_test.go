@@ -152,11 +152,17 @@ func TestVersionArtifactFilenameComparison(t *testing.T) {
 	}
 	for _, v := range []*version.ProductVersion{&a, &b} {
 		v.Artifacts[0].Type = "image"
+		v.Artifacts[0].ImageDigest = "sha256:" + strings.Repeat("a", 64)
 		v.Artifacts[0].Name = "registry/orders"
 	}
 	a.Artifacts[0].Version = "prod"
 	b.Artifacts[0].Version = "patch"
 	if got := version.CompareVersions(a, b).Artifacts[0]; got.Action != "changed" || !strings.Contains(got.Detail, "patch") {
 		t.Fatalf("image tag: %+v", got)
+	}
+	b.Artifacts[0].Version = a.Artifacts[0].Version
+	b.Artifacts[0].ImageDigest = "sha256:" + strings.Repeat("b", 64)
+	if got := version.CompareVersions(a, b).Artifacts[0]; got.Action != "changed" || !strings.Contains(got.Detail, b.Artifacts[0].ImageDigest) {
+		t.Fatalf("same package, changed OCI manifest: %+v", got)
 	}
 }

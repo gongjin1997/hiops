@@ -65,6 +65,10 @@ CREATE TABLE delivery_version_artifacts (
  name text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
  artifact_version text NOT NULL DEFAULT '',
+ image_digest text NOT NULL DEFAULT '' CHECK (
+  CASE WHEN artifact_type='image' THEN image_digest ~ '^sha256:[a-f0-9]{64}$'
+   ELSE image_digest='' END
+ ),
  rel_path text NOT NULL,
  file_id text NOT NULL,
  file_scope text NOT NULL DEFAULT '' CHECK (file_scope=''),

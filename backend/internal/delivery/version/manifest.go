@@ -25,6 +25,7 @@ import (
 )
 
 var (
+	imageTagPattern   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	// ParamPlaceholder matches a product parameter inside a template, manifest or check target.
 	ParamPlaceholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -214,6 +215,19 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		if !kitPath(a.Path) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
+		}
+		// The package digest authenticates the transferred file. Kubernetes
+		// selects a registry manifest or index by a separate OCI digest.
+		if a.Type == "image" {
+			digest, ok := strings.CutPrefix(a.ImageDigest, "sha256:")
+			if !ok || !agentproto.ValidSHA256(digest) || digest != strings.ToLower(digest) {
+				return ManifestV2{}, "", false, fmt.Errorf("镜像 %s 需要有效的 image_digest，请填写 sha256: 和 64 位小写十六进制镜像清单或索引摘要", a.ID)
+			}
+			if a.Version != "" && !imageTagPattern.MatchString(a.Version) {
+				return ManifestV2{}, "", false, fmt.Errorf("镜像 %s 的 version 只能填写镜像标签", a.ID)
+			}
+		} else if a.ImageDigest != "" {
+			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 只有 image 类型可以声明 image_digest", a.ID)
 		}
 		if !agentproto.ValidSHA256(a.ChecksumSHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)

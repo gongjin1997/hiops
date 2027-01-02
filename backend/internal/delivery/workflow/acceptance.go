@@ -186,7 +186,7 @@ func lockReportManifests(ctx context.Context, tx *sql.Tx, product string, ids pq
 			if _, exists := v.files[key]; key == "" || exists {
 				return reportEvidenceError()
 			}
-			v.files[key] = ReportArtifact{ServiceName: strings.TrimSpace(a.ServiceName), Name: a.Name, Version: a.Version, SHA256: strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
+			v.files[key] = ReportArtifact{ServiceName: strings.TrimSpace(a.ServiceName), Name: a.Name, Version: a.Version, ImageDigest: a.ImageDigest, SHA256: strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
 		}
 		out[id] = v
 		return nil
@@ -238,7 +238,7 @@ func readReportArtifacts(ctx context.Context, tx *sql.Tx, manifests map[string]r
 	return readEvidence(ctx, tx, func(rows *sql.Rows) error {
 		var id string
 		var a RollbackArtifact
-		if err := rows.Scan(&id, &a.ArtifactID, &a.ServiceName, &a.Name, &a.Version, &a.SHA256, &a.Size); err != nil {
+		if err := rows.Scan(&id, &a.ArtifactID, &a.ServiceName, &a.Name, &a.Version, &a.ImageDigest, &a.SHA256, &a.Size); err != nil {
 			return err
 		}
 		want, ok := manifests[id].files[a.ArtifactID]
@@ -248,7 +248,7 @@ func readReportArtifacts(ctx context.Context, tx *sql.Tx, manifests map[string]r
 		}
 		collect(id, a)
 		return nil
-	}, `SELECT version_id,artifact_id,service_name,name,artifact_version,sha256,size_bytes
+	}, `SELECT version_id,artifact_id,service_name,name,artifact_version,image_digest,sha256,size_bytes
  FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE `+filter+` FOR SHARE OF a, f`, args...)
 }
 

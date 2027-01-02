@@ -41,7 +41,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		"product":       "p520-4a-inline",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-1", "type": "image", "name": "svc-inline", "service_name": "svc-inline", "version": "1.0.0", "path": "svc.yaml", "checksum_sha256": sampleproduct.Checksum(inlineYAML), "size": len(inlineYAML)},
+			{"id": "img-1", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "svc-inline", "service_name": "svc-inline", "version": "1.0.0", "path": "svc.yaml", "checksum_sha256": sampleproduct.Checksum(inlineYAML), "size": len(inlineYAML)},
 		},
 		"services": []map[string]any{
 			{"name": "svc-inline", "app": "p520-4a-inline", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-1"}, "containerManifest": inlineYAML},
@@ -68,7 +68,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 			"product":       prod,
 			"version":       ver,
 			"artifactory": []map[string]any{
-				{"id": "img", "type": "image", "name": "shared-web", "service_name": "shared-web", "version": ver, "path": "web.yaml", "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)},
+				{"id": "img", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "shared-web", "service_name": "shared-web", "version": ver, "path": "web.yaml", "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)},
 			},
 			"services": []map[string]any{
 				{"name": "shared-web", "app": prod, "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img"}, "containerManifest": "web.yaml"},
@@ -271,13 +271,13 @@ spec:
   minReplicas: 1
   maxReplicas: 5
 `
-	imgDigest := sampleproduct.Checksum(all12Manifest)
+	fileSHA := sampleproduct.Checksum(all12Manifest)
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "p520-all12/2.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "p520-all12",
 		"version":       "2.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-all12", "type": "image", "name": "all12", "service_name": "all12", "version": "2.0.0", "path": "all12.yaml", "checksum_sha256": imgDigest, "size": len(all12Manifest)},
+			{"id": "img-all12", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "all12", "service_name": "all12", "version": "2.0.0", "path": "all12.yaml", "checksum_sha256": fileSHA, "size": len(all12Manifest)},
 		},
 		"services": []map[string]any{
 			{"name": "all12", "app": "p520-all12", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-all12"}, "defaultReplicas": 3, "deployTimeoutSeconds": 3, "containerManifest": "all12.yaml"},
@@ -370,7 +370,7 @@ spec:
 	// and delivery_live_inventory.artifact_digest equals plan renderDigest.
 	dep, _ := fakeK8s.Object("Deployment", "all12-ns", "all12-deploy")
 	rawDep, _ := json.Marshal(dep)
-	wantImg := "harbor.p520.local/apps/all12:2.0.0@sha256:" + imgDigest
+	wantImg := "harbor.p520.local/apps/all12:2.0.0@sha256:" + sampleproduct.Checksum("registry manifest")
 	if !strings.Contains(string(rawDep), wantImg) || !strings.Contains(string(rawDep), `"replicas":3`) || !strings.Contains(string(rawDep), `"requests":{"cpu":"600m","memory":"768Mi"}`) ||
 		!strings.Contains(string(rawDep), `"limits":{"cpu":"2","memory":"1Gi"}`) {
 		t.Fatalf("P5-20 #4c: expected rewritten digest image %s, replicas=3 and spec 600m/768Mi; got %s", wantImg, string(rawDep))

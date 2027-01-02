@@ -187,6 +187,7 @@ export interface ApplicationSaveRequest {
 export interface ArtifactEntry {
   checksum_sha256: string;
   id: string;
+  image_digest?: string;
   name: string;
   path: string;
   service_name: string;
@@ -3500,6 +3501,7 @@ export interface ReleaseRegistration {
 }
 
 export interface ReportArtifact {
+  imageDigest?: string;
   name: string;
   serviceName: string;
   sha256: string;
@@ -3524,6 +3526,7 @@ export interface RevocationResult {
 
 export interface RollbackArtifact {
   artifactId: string;
+  imageDigest?: string;
   name: string;
   serviceName: string;
   sha256: string;

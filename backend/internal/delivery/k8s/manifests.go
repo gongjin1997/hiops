@@ -243,15 +243,7 @@ func indexImages(opts RenderOptions) map[string]versionImage {
 		if tag := strings.TrimSpace(a.Version); tag != "" {
 			suffix = ":" + tag
 		}
-		digest := strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
-		if len(digest) == sha256.Size*2 {
-			if _, err := hex.DecodeString(digest); err == nil {
-				suffix += "@sha256:" + digest
-			}
-		}
-		if suffix == "" {
-			continue
-		}
+		suffix += "@" + a.ImageDigest
 		conflict := found && local == old.local && (old.conflict || old.suffix != suffix)
 		images[name] = versionImage{suffix: suffix, local: local, conflict: conflict}
 	}

@@ -458,7 +458,7 @@ spec:
 `
 		manifest := files["worker.yaml"]
 		artifacts = append(artifacts, map[string]any{
-			"id": "img-worker", "type": "image", "name": "worker", "service_name": "worker",
+			"id": "img-worker", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "worker", "service_name": "worker",
 			"version": "1.0.0", "path": "worker.yaml", "checksum_sha256": sampleproduct.Checksum(manifest), "size": len(manifest),
 		})
 	}

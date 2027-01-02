@@ -214,12 +214,12 @@ func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {
 	return store.EachRow(ctx, tx, func(r *sql.Rows) error {
 		var id string
 		var a ArtifactEntry
-		if err := r.Scan(&id, &a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256, &a.Size); err != nil {
+		if err := r.Scan(&id, &a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.ImageDigest, &a.Path, &a.ChecksumSHA256, &a.Size); err != nil {
 			return err
 		}
 		b.byID[id].Artifacts = append(b.byID[id].Artifacts, a)
 		return nil
-	}, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes
+	}, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,image_digest,rel_path,sha256,size_bytes
  FROM delivery_version_artifacts a JOIN artifact_files f ON f.id=a.file_id WHERE version_id=ANY($1) ORDER BY version_id,service_name,artifact_id`, b.ids)
 }
 

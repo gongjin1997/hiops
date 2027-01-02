@@ -32,6 +32,7 @@ func TestManifestFormatDocument(t *testing.T) {
 	}
 	sample := manifest
 	sample.Artifactory = append([]version.ArtifactEntry(nil), manifest.Artifactory...)
+	sample.Artifactory[0].ImageDigest = "sha256:" + strings.Repeat("d", 64)
 	sample.Artifactory[0].Type, sample.Artifactory[0].ServiceName = " IMAGE\t", "\torder-api "
 	encoded, err := json.Marshal(sample)
 	if err != nil {
@@ -160,6 +161,30 @@ func TestManifestExecutionLimits(t *testing.T) {
 	} {
 		if _, err := parse(field); err != nil {
 			t.Errorf("valid %s: %v", field, err)
+		}
+	}
+}
+
+func TestManifestImageDigest(t *testing.T) {
+	const file = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, tc := range []struct {
+		kind, tag, digest string
+		valid             bool
+	}{
+		{"image", "1.2", digest, true}, {"image", "", digest, true}, {"image", "v1", "", false},
+		{"image", "v2", file, false}, {"image", "v3", "sha256:bad", false},
+		{"image", "tag@sha256:" + file, digest, false}, {"package", "v2", digest, false},
+	} {
+		raw := `{"formatVersion":2,"product":"orders","version":"1","artifactory":[
+ {"id":"web","type":"` + tc.kind + `","name":"web","version":"` + tc.tag + `","path":"web.tar","checksum_sha256":"` + file + `","image_digest":"` + tc.digest + `"}],
+ "services":[{"name":"web","deployMode":"container","containerManifest":"web.yaml","artifactRefs":["web"]}]}`
+		m, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		if (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+		if err == nil && (m.Artifactory[0].ImageDigest != digest || m.Artifactory[0].ChecksumSHA256 != file) {
+			t.Fatal("image and file digests must remain independent")
 		}
 	}
 }

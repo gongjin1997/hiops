@@ -124,7 +124,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		path := name + ".yaml"
 		body := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {mode: local}\n"
 		files[path] = body
-		artifacts = append(artifacts, map[string]any{"id": name, "type": "image", "name": name, "service_name": name, "version": "1.0.0", "path": path, "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)})
+		artifacts = append(artifacts, map[string]any{"id": name, "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": name, "service_name": name, "version": "1.0.0", "path": path, "checksum_sha256": sampleproduct.Checksum(body), "size": len(body)})
 		services = append(services, map[string]any{"name": name, "app": "proposal", "tier": "M3", "deployMode": "container", "artifactRefs": []string{name}, "containerManifest": path})
 	}
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "proposal/1.0.0", map[string]any{

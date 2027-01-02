@@ -90,6 +90,7 @@ type ArtifactEntry struct {
 	Version        string `json:"version"`
 	Path           string `json:"path"`
 	ChecksumSHA256 string `json:"checksum_sha256"`
+	ImageDigest    string `json:"image_digest,omitempty" label:"镜像摘要"`
 	Size           int64  `json:"size"`
 }
 

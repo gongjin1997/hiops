@@ -343,6 +343,7 @@ type ReportArtifact struct {
 	Name        string `json:"name" label:"制品名称"`
 	Version     string `json:"version" label:"制品版本"`
 	SHA256      string `json:"sha256" label:"文件摘要"`
+	ImageDigest string `json:"imageDigest,omitempty" label:"镜像摘要"`
 	Size        int64  `json:"size" label:"文件大小"`
 }
 

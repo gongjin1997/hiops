@@ -128,8 +128,8 @@ spec:
 		"name":          "B24 容器专项",
 		"version":       "1.0.0",
 		"artifactory": []map[string]any{
-			{"id": "img-a", "type": "image", "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "web-a.yaml", "checksum_sha256": sampleproduct.Checksum(manifestA1), "size": len(manifestA1)},
-			{"id": "img-b", "type": "image", "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "web-b.yaml", "checksum_sha256": sampleproduct.Checksum(manifestB1), "size": len(manifestB1)},
+			{"id": "img-a", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "web-a", "service_name": "web-a", "version": "1.0.0", "path": "web-a.yaml", "checksum_sha256": sampleproduct.Checksum(manifestA1), "size": len(manifestA1)},
+			{"id": "img-b", "type": "image", "image_digest": "sha256:" + sampleproduct.Checksum("registry manifest"), "name": "web-b", "service_name": "web-b", "version": "1.0.0", "path": "web-b.yaml", "checksum_sha256": sampleproduct.Checksum(manifestB1), "size": len(manifestB1)},
 		},
 		"services": []map[string]any{
 			{"name": "web-a", "app": "b24-prod", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-a"}, "defaultReplicas": 2, "deployTimeoutSeconds": 3, "containerManifest": "web-a.yaml"},

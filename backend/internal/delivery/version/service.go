@@ -254,9 +254,9 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID strin
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
-		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "file_id",
+		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "image_digest", "rel_path", "file_id",
 	}, m.Artifactory, func(_ int, a ArtifactEntry) ([]any, error) {
-		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.fileID}, nil
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.ImageDigest, a.Path, a.fileID}, nil
 	}); err != nil {
 		return err
 	}

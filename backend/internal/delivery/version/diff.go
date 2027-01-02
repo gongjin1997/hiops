@@ -12,14 +12,14 @@ import (
 func (a ArtifactEntry) definition() string {
 	fields := []string{path.Base(a.Path), strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
 	if a.Type == "image" {
-		fields = append(fields, a.ServiceName, a.Name, a.Version)
+		fields = append(fields, a.ServiceName, a.Name, a.Version, a.ImageDigest)
 	}
 	return strings.Join(fields, "\x00")
 }
 
 func (a ArtifactEntry) detail() string {
 	if a.Type == "image" {
-		return strings.TrimSpace(a.Name + " " + a.Version)
+		return strings.TrimSpace(a.Name+" "+a.Version) + "@" + a.ImageDigest
 	}
 	return path.Base(a.Path)
 }

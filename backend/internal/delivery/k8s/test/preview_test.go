@@ -170,7 +170,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := artifact.Owner{Actor: "admin", Purpose: "product-version"}
-	imageDigest := ""
+	imageDigest := sampleproduct.Checksum("registry manifest")
 	for _, row := range []struct{ id, ref, name, service, version string }{{"image", "image", "local", "local", "1.2"}, {"other-image", "aaa", "local", "other", "8.0"}, {"other-setup", "bbb", "setup", "other", "9.0"}} {
 		file, err := (artifact.Store{DB: h.DB}).Stage(ctx, owner, strings.NewReader(row.id))
 		if err != nil {
@@ -181,13 +181,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
- (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,file_id)
- VALUES($1,'v1',$2,'image',$3,$4,$5,$3,$6)`, row.id, row.ref, row.name, row.service, row.version, file.ID)
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,file_id,image_digest)
+ VALUES($1,'v1',$2,'image',$3,$4,$5,$3,$6,$7)`, row.id, row.ref, row.name, row.service, row.version, file.ID, "sha256:"+imageDigest)
 			return err
 		})
-		if row.service == "local" {
-			imageDigest = file.SHA256
-		}
 	}
 	base := "/api/v1/environments/" + h.EnvID
 	route := base + "/k8s/manifests/preview-product/local"
@@ -583,7 +580,7 @@ spec:
         - {name: sidecar, image: "tools/metrics:4"}
 `
 	image := func(service, name, tag string) version.ArtifactEntry {
-		return version.ArtifactEntry{Type: "image", ServiceName: service, Name: name, Version: tag, ChecksumSHA256: strings.Repeat("a", 64)}
+		return version.ArtifactEntry{Type: "image", ServiceName: service, Name: name, Version: tag, ChecksumSHA256: strings.Repeat("a", 64), ImageDigest: "sha256:" + strings.Repeat("b", 64)}
 	}
 	render := func(arts ...version.ArtifactEntry) (k8s.RenderedBundle, error) {
 		return k8s.RenderManifests([]byte(source), k8s.RenderOptions{ServiceName: "api", VersionArtifacts: arts})
@@ -592,7 +589,7 @@ spec:
 	shared := image("", "api", "2")
 	foreign := image("worker", "api", "7")
 	setup := image("worker", "setup", "6")
-	want := []string{"vendor/setup:2", "local:5000/apps/api:3@sha256:" + local.ChecksumSHA256, "tools/metrics:4"}
+	want := []string{"vendor/setup:2", "local:5000/apps/api:3@" + local.ImageDigest, "tools/metrics:4"}
 	var digest string
 	for _, arts := range [][]version.ArtifactEntry{{local, shared, foreign, setup}, {setup, foreign, shared, local}, {shared, local, local}} {
 		b, err := render(arts...)
@@ -601,10 +598,20 @@ spec:
 		}
 		digest = b.RenderDigest
 	}
+	other := local
+	other.ImageDigest = "sha256:" + strings.Repeat("c", 64)
+	if _, err := render(local, other); err == nil {
+		t.Error("two manifests with the same file and tag must conflict")
+	}
+	other = local
+	other.ChecksumSHA256 = strings.Repeat("d", 64)
+	if b, err := render(local, other); err != nil || b.RenderDigest != digest {
+		t.Errorf("packing one image twice changed the rendered workload: %v", err)
+	}
 	if _, err := render(local, image("api", "api", "4")); err == nil {
 		t.Error("ambiguous service image was silently selected")
 	}
-	if b, err := render(foreign, shared); err != nil || len(b.RewrittenImages) != 3 || b.RewrittenImages[1] != "local:5000/apps/api:2@sha256:"+shared.ChecksumSHA256 {
+	if b, err := render(foreign, shared); err != nil || len(b.RewrittenImages) != 3 || b.RewrittenImages[1] != "local:5000/apps/api:2@"+shared.ImageDigest {
 		t.Errorf("shared image did not apply: %q %v", b.RewrittenImages, err)
 	}
 }

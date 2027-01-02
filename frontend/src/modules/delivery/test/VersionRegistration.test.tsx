@@ -39,7 +39,7 @@ function mount(
   options: {
     detail?: boolean
     parameters?: ParamDefinition[]
-    artifact?: { type: string }
+    artifact?: { type: string; image_digest?: string }
     emptyScripts?: boolean
     permissions?: string[]
     stale?: boolean
@@ -174,6 +174,13 @@ it.each([
     )
   }
   expect(calls.some((u) => u.pathname.includes('/scripts'))).toBe(false)
+})
+
+it('镜像清单摘要和入库的文件摘要分别展示', () => {
+  mount({ artifact: { type: 'image', image_digest: 'sha256:' + 'b'.repeat(64) } })
+  expect(screen.getByText(msg.delivery.versions.artifactCols.file)).toBeTruthy()
+  expect(screen.getByText(/^sha256:bbb/)).toBeTruthy()
+  expect(screen.getByText(/^ddddd/)).toBeTruthy()
 })
 
 it('版本只展示清单支持的参数类型', () => {

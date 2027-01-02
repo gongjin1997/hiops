@@ -207,7 +207,8 @@ export const delivery = {
     overallTimeoutHelp: (suggested: number, pretty: string) =>
       `留空自动估算。按当前计划预计为 ${suggested} 秒（约 ${pretty}）。指定上限时请填写 60 至 86400 秒。`,
     autoTimeout: '留空使用默认策略',
-    batchTimeoutHelp: '留空时按分批估算。含主机制品传输的计划默认只限制执行步骤，不设总时限。指定总时限请填写 60 至 86400 秒。',
+    batchTimeoutHelp:
+      '留空时按分批估算。含主机制品传输的计划默认只限制执行步骤，不设总时限。指定总时限请填写 60 至 86400 秒。',
     strategy: '调整执行策略',
     byService: '按服务策略',
     batchSizeLabel: '每批主机数',
@@ -559,6 +560,8 @@ export const delivery = {
       name: '脚本',
     },
     artifactCols: {
+      file: '文件',
+      image: '镜像',
       name: '制品',
       service: '服务',
       type: '类型',
