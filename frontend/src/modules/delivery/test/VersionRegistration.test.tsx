@@ -39,7 +39,7 @@ function mount(
   options: {
     detail?: boolean
     parameters?: ParamDefinition[]
-    artifact?: { type: string; image_digest?: string }
+    artifact?: { type: string; image_digest?: string; size?: number }
     emptyScripts?: boolean
     permissions?: string[]
     stale?: boolean
@@ -177,10 +177,15 @@ it.each([
 })
 
 it('镜像清单摘要和入库的文件摘要分别展示', () => {
-  mount({ artifact: { type: 'image', image_digest: 'sha256:' + 'b'.repeat(64) } })
+  mount({ artifact: { type: 'image', image_digest: 'sha256:' + 'b'.repeat(64), size: 146658008 } })
   expect(screen.getByText(msg.delivery.versions.artifactCols.file)).toBeTruthy()
   expect(screen.getByText(/^sha256:bbb/)).toBeTruthy()
   expect(screen.getByText(/^ddddd/)).toBeTruthy()
+  const table = screen.getByText('139.9 MiB').closest('table')!
+  expect(parseFloat(table.style.minWidth)).toBeLessThanOrEqual(693)
+  expect(
+    parseFloat(table.querySelector<HTMLTableColElement>('col:last-child')!.style.width),
+  ).toBeGreaterThanOrEqual(104)
 })
 
 it('版本只展示清单支持的参数类型', () => {

@@ -145,11 +145,17 @@ export function VersionDetailPage() {
   const hasImages = pv.artifacts?.some((item) => item.image_digest)
   const artifactCols: Column<ArtifactEntry>[] = [
     { key: 'name', title: V.artifactCols.name, dataIndex: 'name' },
-    { key: 'svc', title: V.artifactCols.service, dataIndex: 'service_name', width: 112 },
+    {
+      key: 'svc',
+      title: V.artifactCols.service,
+      dataIndex: 'service_name',
+      width: 96,
+      maxWidth: 144,
+    },
     {
       key: 'type',
       title: V.artifactCols.type,
-      width: 88,
+      width: 80,
       render: (_, r) => (
         <Tag hue={hueOf('artifact', r.type)}>
           {labelOf(V.artifactType, r.type, 'delivery.artifactType')}
@@ -159,7 +165,8 @@ export function VersionDetailPage() {
     {
       key: 'ver',
       title: V.artifactCols.version,
-      width: 88,
+      width: 84,
+      maxWidth: 120,
       render: (_, r) => <Digits>{r.version}</Digits>,
     },
     {
@@ -184,7 +191,7 @@ export function VersionDetailPage() {
     {
       key: 'sz',
       title: V.artifactCols.size,
-      width: 80,
+      width: 108,
       align: 'right',
       render: (_, r) => <Bytes value={r.size} />,
     },
@@ -212,7 +219,7 @@ export function VersionDetailPage() {
     {
       key: 'sz',
       title: V.fileCols.size,
-      width: 80,
+      width: 108,
       align: 'right',
       render: (_, r) => <Bytes value={r.sizeBytes} />,
     },
@@ -346,6 +353,7 @@ export function VersionDetailPage() {
             <DataTable<ArtifactEntry>
               variant="inset"
               columns={artifactCols}
+              flexMinWidth={132}
               data={pv.artifacts ?? []}
               rowKey={(r) => r.id}
               query={ver}
